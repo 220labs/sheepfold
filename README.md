@@ -38,6 +38,20 @@ shows the rest (click it again for "show fewer"). The eye button in the view tit
 idle and finished session at once, or caps them again. Projects with nothing active start
 collapsed. Finished sessions older than a day are hidden.
 
+Each row's icon is the mark of the model the session runs, drawn by its state:
+
+| State | The mark |
+| --- | --- |
+| working | in colour, turning |
+| needs you | in colour, still, with a warning dot |
+| idle (or stale) | in the theme's ink |
+| done | outlined, faded |
+
+Claude and Gemini sessions wear their marks; GPT and Codex sessions a green hexagon (no OpenAI
+mark is drawn); any other model a ring. The row starts with the model's name (`Opus 5.5 · 3m`),
+which tells the tiers of one family apart; `sheepfold.showModel` turns that off. The marks are
+Simple Icons' (CC0 data) and remain their owners' trademarks; they only name the model.
+
 The view's description is this machine's name as the spacesheep CLI reports it (the name given
 to `spacesheep connect` or `--machine`, else the host name without `.local`, `.lan` or `.home`);
 sessions under that name are this machine's. The server button in the view title adds
@@ -158,6 +172,40 @@ Sheepfold only reads these (each file once, until it changes); the tool that wri
 pruning. A link from another machine is not visible here, so a parent on this machine and a
 child on another nest only when the link is written on this machine.
 
+## Regatta: the board and the meetings
+
+With [Regatta](https://github.com/220labs/regatta) installed, two more views join the sessions.
+Without it nothing changes: Sheepfold looks for the `regatta` CLI (on `PATH`, else the clone
+`$REGATTA_HOME` or the regatta config dir's `home` file names) and shows a view only for a
+module it finds.
+
+**Board** (helm): what waits on whom, as a short list of sections in the order you act on them.
+Open: sessions waiting on you, questions, pull requests to merge, work by hand, blocked. Closed,
+to watch: stalled runs, the lookout, what waits on other people, running, parked, ships, done
+today. Each section is one level of rows, newest first; a section with nothing in it is left
+out. A long one shows its five newest, then "N more in the fold…" (`sheepfold.regatta.perSection`);
+sessions waiting on you and blocked work always show whole. A doc is one row, however many questions it asks (they are in its tooltip, with the
+recommendations), and a click opens its page to answer them all (in a VS Code tab through the
+mirror, as session pages open); a question with no time of its own is dated by its doc's name.
+A ship is one row, its tasks in the tooltip, the one moving first; a click opens its page. A
+waiting session or a stalled run goes to the session; a pull request opens on GitHub. The view's
+title counts what waits on you, what stalled and what runs; the line above the tree carries the
+week's usage and, once it is over 15 minutes old, the board's age.
+
+The board comes from the file helm's 5-minute poll writes. Sheepfold never asks the CLI for one
+on its own while that file exists: a fresh board reads every repo's pull requests (over a minute)
+and every window would ask. The refresh button does.
+
+In the Sessions view, a session the board says stalled reads `stalled`, and a ship's skipper
+reads `skipper`; the tooltip says why.
+
+**Meetings** (navigator): the meeting the navigator listens to, with its live page a click
+away and a stop button, and the next ones of the coming two days, each with when it starts, the
+organization, its language and whether its brief is ready. ▶ starts the navigator for it in a
+terminal (it asks there if it must); a meeting marked `network:` is shown and never started.
+From five minutes before a meeting until the navigator listens, a status-bar nudge starts it
+(`sheepfold.nudges`).
+
 ## Screenshots
 
 Never from real sessions. In a checkout of the repository (the script is not in the installed
@@ -183,7 +231,12 @@ Local rows say `no transcript`, since no transcript exists for them.
 | `sheepfold.showEmpty` | `false` | Show sessions that never got a prompt. |
 | `sheepfold.claudeConfigDir` | empty | Claude Code's config directory (where transcripts live). Empty: the `CLAUDE_CONFIG_DIR` entry of the Claude Code setting `claudeCode.environmentVariables`, else the environment variable, else `~/.claude`. |
 | `sheepfold.resume` | `false` | Offer to resume sessions from other folders (new window) or machines (Remote-SSH). Off: clicks only navigate. |
-| `sheepfold.nudges` | `true` | Status-bar nudge for 15 seconds when a session starts needing you or finishes. |
+| `sheepfold.nudges` | `true` | Status-bar nudge for 15 seconds when a session starts needing you or finishes, and before a meeting until the navigator listens. |
+| `sheepfold.showModel` | `true` | Start each row with its model's name (`Opus 5.5 · 3m`). The icon is the model's mark either way. |
+| `sheepfold.regatta.enabled` | `true` | Show Regatta's board and meetings where its CLI is installed. Off: Sheepfold never runs it. |
+| `sheepfold.regatta.cli` | empty | The `regatta` CLI. Empty: `PATH`, then `$REGATTA_HOME`, then the regatta config dir's `home` file. |
+| `sheepfold.regatta.perSection` | `5` | Rows each Board section shows before the fold. Sessions waiting on you and blocked work always show whole. |
+| `sheepfold.regatta.boardFile` | empty | The board file helm's poll writes. Empty: `$PLAN_CACHE_DIR/overview/state.json`, else `Library/Caches/plan/overview/state.json` in your home folder (helm's default). |
 | `sheepfold.remotes` | `{}` | Machines reachable over SSH: `{ "<machine>": { "sshHost": "...", "home": "..." } }`. |
 
 ## Install

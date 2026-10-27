@@ -1,6 +1,8 @@
 // Pure logic for Sheepfold: parsing the CLI's output, grouping, sorting, local/remote and URL
 // building. Never imports `vscode`, so `node --test` covers it without an editor.
 
+import { modelName } from './marks';
+
 export type State = 'needs_you' | 'working' | 'idle' | 'done';
 
 export interface Session {
@@ -618,6 +620,20 @@ export function fallbackSessionUrl(s: Pick<Session, 'source' | 'sessionId' | 'ma
 }
 
 /**
+ * Any page of the spacesheep site (a doc's course page, a board) on the mirror: the same path,
+ * query and fragment under the mirror's origin. Null for a page of another site.
+ */
+export function mirrorPageUrl(url: string, mirrorOrigin: string, siteOrigin: string | null | undefined): string | null {
+  try {
+    const u = new URL(url);
+    if (u.origin !== new URL(siteOrigin || FALLBACK_BASE).origin) return null;
+    return `${mirrorOrigin.replace(/\/+$/, '')}${u.pathname}${u.search}${u.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The mirror's base URL from `spacesheep mirror status --json`: `{ pid, port, site, ... }` while
  * one runs, `{ running: false }` when none does. A mirror of another site (a dev server) does
  * not count, and the port is read, never assumed. Null for anything else.
@@ -669,15 +685,22 @@ export function tooltipFields(s: Session, fallbackMachine?: string | null): Arra
     ['Machine', s.machine ?? fallbackMachine ?? null],
     ['Folder', s.cwd],
     ['Branch', s.branch],
-    ['Model', s.model],
+    ['Model', modelField(s.model)],
     ['Last tool', s.lastTool],
   ];
   return fields.filter((f): f is [string, string] => f[1] !== null);
 }
 
+/** The tooltip's model: `Opus 5.5 (claude-opus-5-5)`, or the id alone when it reads as is. */
+function modelField(model: string | null): string | null {
+  const name = modelName(model);
+  return name && name !== model ? `${name} (${model})` : model;
+}
+
 /**
  * `3m`, then the openability hint: `3m ↗ app`, `3m ⇄ other-machine`, `3m no transcript`.
- * Without a classification, only a remote machine is hinted (the v0.1 form).
+ * Without a classification, only a remote machine is hinted (the v0.1 form). With `showModel`,
+ * the model leads: `Opus 5.5 · 3m ↗ app` (the mark says the family; the name says the tier).
  */
 export function sessionDescription(
   s: Session,
@@ -685,10 +708,12 @@ export function sessionDescription(
   local: boolean,
   c?: Classification,
   host?: string | null,
+  showModel = false,
 ): string {
   const t = relativeTime(s.lastAt, now);
   const hint = c ? openHint(c, s) : !local && s.machine ? `⇄ ${s.machine}` : '';
-  const parts = [t];
+  const model = showModel ? modelName(s.model) : null;
+  const parts = [model ? `${model} · ${t}` : t];
   if (hint) parts.push(hint);
   // A remote row's hint already names its machine; `host` is the toggle's name for the others.
   if (host && !hint.startsWith('⇄')) parts.push(`@${host}`);

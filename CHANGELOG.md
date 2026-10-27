@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.0
+
+- A session's icon is its model's mark, drawn by its state: in colour and turning while it
+  works, in colour and still with a warning dot while it needs you, in the theme's ink while idle,
+  outlined and faded once done. Claude and Gemini have their marks (Simple Icons' data); GPT and
+  Codex a hexagon; any other model a ring. Rows start with the model's name (`Opus 5.5 · 3m`;
+  `sheepfold.showModel`), and the tooltip gives the name and the id. The marks are generated
+  into `media/marks/` (`npm run marks`), and a test fails when one is stale.
+- Regatta: a Board view (helm's board as sections in the order they are acted on, each one level
+  of rows, newest first, five above the fold: a doc's questions in one row, a ship in one row)
+  and a Meetings view (the navigator: the meeting it listens to, the next
+  ones, start, stop, the brief), each shown only where the `regatta` CLI has the module. Session
+  rows say `stalled` or `skipper` when helm does. A status-bar nudge offers to start the navigator
+  from five minutes before a meeting. New settings: `sheepfold.showModel`,
+  `sheepfold.regatta.enabled`, `sheepfold.regatta.cli`, `sheepfold.regatta.boardFile`,
+  `sheepfold.regatta.perSection`.
+- Any spacesheep page, not only a session's, opens in the mirror's tab (a doc's course page from
+  the Board view).
+
 ## 0.6.0
 
 - "Open in Browser": a button in the title bar of the VS Code tab a session page opened in, and

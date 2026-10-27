@@ -29,6 +29,7 @@ import {
   FALLBACK_BASE,
   fallbackSessionUrl,
   mirrorFromStatus,
+  mirrorPageUrl,
   resolveOpenIn,
   findRemote,
   firstLine,
@@ -68,6 +69,9 @@ import {
   writePending,
   writePendingOverSsh,
 } from './local';
+import { markFile, modelFamily } from './marks';
+import { HelmNote } from './regatta';
+import { RegattaHandle, activateRegatta } from './regattaView';
 
 const CLAUDE_OPEN_COMMAND = 'claude-vscode.editor.open';
 // Its id as `vscode.extensions.getExtension` takes it (the manifest says `Anthropic`; ids
@@ -166,6 +170,8 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
   nudge: Nudge | null = null;
   // Scopes whose cap the user lifted; in memory only.
   private readonly expanded = new Set<string>();
+  // What regatta's helm says about rows (stalled, a skipper), by session id; empty without it.
+  private helmNotes = new Map<string, HelmNote>();
   private now = Date.now();
   error: string | null = null;
   loaded = false;
@@ -188,6 +194,12 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
   async setShowAllInactive(on: boolean): Promise<void> {
     await this.state.update(KEY_SHOW_ALL, on);
     this.rebuild();
+  }
+
+  setHelmNotes(notes: Map<string, HelmNote>): void {
+    const same = notes.size === this.helmNotes.size && [...notes].every(([id, n]) => this.helmNotes.get(id)?.line === n.line);
+    this.helmNotes = notes;
+    if (!same) this.changed.fire(undefined);
   }
 
   toggleMore(scope: string): void {
@@ -339,9 +351,22 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
     );
     // A row with children carries its wanted expansion in its id, as the dispatched node does.
     item.id = kids.length === 0 ? `session:${s.sessionId}` : `session:${s.sessionId}:${kids.some(isActive) ? 'open' : 'shut'}`;
-    item.description = sessionDescription(s, this.now, local, c, this.showHosts ? (s.machine ? machineName(s.machine) : thisMachine()) : null);
+    const note = this.helmNotes.get(s.sessionId);
+    item.description = [
+      sessionDescription(
+        s,
+        this.now,
+        local,
+        c,
+        this.showHosts ? (s.machine ? machineName(s.machine) : thisMachine()) : null,
+        settings().get<boolean>('showModel', true),
+      ),
+      note?.word,
+    ]
+      .filter(Boolean)
+      .join(' · ');
     item.iconPath = iconFor(s);
-    item.tooltip = tooltipFor(s, c, thisMachine(), kids.length);
+    item.tooltip = tooltipFor(s, c, thisMachine(), kids.length, note);
     item.contextValue = [
       'session',
       local ? 'local' : 'remote',
@@ -355,30 +380,32 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
   }
 }
 
-function iconFor(s: Session): vscode.ThemeIcon {
-  switch (iconState(s)) {
-    case 'needs_you':
-      return new vscode.ThemeIcon('bell', new vscode.ThemeColor('list.warningForeground'));
-    case 'working':
-      return new vscode.ThemeIcon('sync~spin');
-    case 'done':
-      return new vscode.ThemeIcon('check', new vscode.ThemeColor('disabledForeground'));
-    default:
-      return new vscode.ThemeIcon('circle-outline');
-  }
+// media/marks in the installed extension; set at activation.
+let marksDir: vscode.Uri | undefined;
+
+/** The row's model mark in its state's look (src/marks.ts), one file per theme kind. */
+function iconFor(s: Session): vscode.TreeItem['iconPath'] {
+  const family = modelFamily(s.model, s.source);
+  const look = iconState(s);
+  if (!marksDir) return new vscode.ThemeIcon('circle-outline');
+  return {
+    light: vscode.Uri.joinPath(marksDir, markFile(family, look, 'light')),
+    dark: vscode.Uri.joinPath(marksDir, markFile(family, look, 'dark')),
+  };
 }
 
 function remoteFor(s: Session) {
   return findRemote(settings().get<unknown>('remotes'), s.machine);
 }
 
-function tooltipFor(s: Session, c: Classification | undefined, here: string, started = 0): vscode.MarkdownString {
+function tooltipFor(s: Session, c: Classification | undefined, here: string, started = 0, note?: HelmNote): vscode.MarkdownString {
   const md = new vscode.MarkdownString(undefined, false);
   md.appendMarkdown(`**${escapeMarkdown(sessionLabel(s, c?.firstUser))}**\n\n`);
   for (const [label, value] of tooltipFields(s, here)) {
     md.appendMarkdown(`${label}: ${escapeMarkdown(value)}  \n`);
   }
   if (started > 0) md.appendMarkdown(`Started: ${started === 1 ? '1 session' : `${started} sessions`}, nested below  \n`);
+  if (note) md.appendMarkdown(`${escapeMarkdown(note.line)}  \n`);
   if (c) md.appendMarkdown(`\n${escapeMarkdown(clickHint(c, s, remoteFor(s) !== null, resumeEnabled()))}`);
   return md;
 }
@@ -444,16 +471,8 @@ async function showOnSpacesheep(s: Session): Promise<void> {
     const base = await mirrorBase();
     if (base) {
       try {
-        // In a Remote-SSH window the mirror runs on the remote host: forward its port.
-        // Forward only the base (Remote-SSH: the mirror runs on the remote host), then append the
-        // path as built: a Uri round trip would decode its escapes (`%2F` → `/`).
-        const forwarded = await vscode.env.asExternalUri(vscode.Uri.parse(base));
-        const origin = new URL(forwarded.toString(true)).origin;
-        // The mirror rewrites every link to its own port and refuses writes from another, so a
-        // forward that lands on a different local port would half-work: the browser instead.
-        if (new URL(origin).port !== new URL(base).port) {
-          log?.warn(`mirror forwarded to ${origin}, not its own port ${new URL(base).port}: the browser instead`);
-        } else {
+        const origin = await forwardedMirror(base);
+        if (origin) {
           const url = mirrorSessionUrl(s, { ...opts, mirrorUrl: origin });
           log?.info(`open ${s.sessionId} in a tab: ${url}`);
           await vscode.commands.executeCommand('simpleBrowser.show', url);
@@ -474,6 +493,46 @@ async function showOnSpacesheep(s: Session): Promise<void> {
     }
   }
   await openInBrowser(s, `openIn: ${openIn()}`);
+}
+
+/**
+ * The mirror's origin as this window reaches it. In a Remote-SSH window the mirror runs on the
+ * remote host: only the base is forwarded, and the caller appends the path as built (a Uri round
+ * trip would decode its escapes, `%2F` → `/`). The mirror rewrites every link to its own port and
+ * refuses writes from another, so a forward that lands on a different local port would half-work:
+ * null then, and the browser instead.
+ */
+async function forwardedMirror(base: string): Promise<string | null> {
+  const forwarded = await vscode.env.asExternalUri(vscode.Uri.parse(base));
+  const origin = new URL(forwarded.toString(true)).origin;
+  if (new URL(origin).port !== new URL(base).port) {
+    log?.warn(`mirror forwarded to ${origin}, not its own port ${new URL(base).port}: the browser instead`);
+    return null;
+  }
+  return origin;
+}
+
+/**
+ * Any page from the Board view: a spacesheep page (a doc's course page) in the mirror's tab as a
+ * session page opens, any other page (GitHub) in the browser, which it would refuse to be framed.
+ */
+async function openPage(url: string): Promise<void> {
+  if (openIn() === 'editor' && mirrorPageUrl(url, 'http://localhost', siteOrigin)) {
+    const base = await mirrorBase();
+    try {
+      const origin = base ? await forwardedMirror(base) : null;
+      const page = origin ? mirrorPageUrl(url, origin, siteOrigin) : null;
+      if (page) {
+        log?.info(`open a page in a tab: ${page}`);
+        await vscode.commands.executeCommand('simpleBrowser.show', page);
+        return;
+      }
+    } catch (e) {
+      log?.warn(`tab failed, opening the browser: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  log?.info(`open a page in the browser: ${url}`);
+  await vscode.env.openExternal(vscode.Uri.parse(url));
 }
 
 function pageOptions() {
@@ -773,6 +832,7 @@ function sessionOf(arg: unknown): Session | undefined {
 }
 
 export function activate(context: vscode.ExtensionContext): void {
+  marksDir = vscode.Uri.joinPath(context.extensionUri, 'media', 'marks');
   readCli();
   log = vscode.window.createOutputChannel('Sheepfold', { log: true });
   context.subscriptions.push(log);
@@ -792,6 +852,8 @@ export function activate(context: vscode.ExtensionContext): void {
   publishToggles();
 
   let timer: NodeJS.Timeout | undefined;
+  // Set once the Board and Meetings views start, below; until then nothing to tell.
+  let regatta: RegattaHandle | undefined;
   let running = false;
 
   // The nudge: one status-bar item, shown for a while when a session starts needing you or
@@ -822,6 +884,8 @@ export function activate(context: vscode.ExtensionContext): void {
     view.badge = tip ? { value: needsYou, tooltip: tip } : undefined;
     view.message = provider.error ?? quietLine(groups) ?? undefined;
     if (provider.nudge && settings().get<boolean>('nudges', true)) showNudge(provider.nudge);
+    // The Board's session rows take their titles and marks from this list.
+    regatta?.sessionsChanged();
   };
   const refresh = async () => {
     if (running) return;
@@ -858,7 +922,8 @@ export function activate(context: vscode.ExtensionContext): void {
       schedule();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('sheepfold')) {
+      // Regatta's own settings are the Board's (regattaView): no sessions list for them.
+      if (e.affectsConfiguration('sheepfold') && !e.affectsConfiguration('sheepfold.regatta')) {
         void refresh().then(schedule);
       }
     }),
@@ -931,6 +996,28 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   void refresh().then(schedule);
+
+  regatta = activateRegatta(context, {
+    log: () => log,
+    openPage,
+    openSession: async (id) => {
+      const s = provider.sessionById(id);
+      const c = s && provider.classOf(s);
+      if (!s || !c) return false;
+      await openSession(s, c);
+      return true;
+    },
+    sessionLabel: (id) => {
+      const s = provider.sessionById(id);
+      return s ? provider.label(s) : null;
+    },
+    sessionIcon: (id) => {
+      const s = provider.sessionById(id);
+      return s ? iconFor(s) : undefined;
+    },
+    setHelmNotes: (notes) => provider.setHelmNotes(notes),
+    nudgesOn: () => settings().get<boolean>('nudges', true),
+  });
 }
 
 export function deactivate(): void {}
