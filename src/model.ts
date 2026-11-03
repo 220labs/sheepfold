@@ -1,7 +1,7 @@
 // Pure logic for Sheepfold: parsing the CLI's output, grouping, sorting, local/remote and URL
 // building. Never imports `vscode`, so `node --test` covers it without an editor.
 
-import { modelName } from './marks';
+import { effortGlyph, hasClaudeTier, modelName } from './marks';
 
 export type State = 'needs_you' | 'working' | 'idle' | 'done';
 
@@ -13,6 +13,8 @@ export interface Session {
   repo: string | null;
   branch: string | null;
   model: string | null;
+  /** The session's effort (`high`, `xhigh`, …) when the CLI says, else read from a local transcript. */
+  effort: string | null;
   title: string | null;
   firstAsk: string | null;
   url: string | null;
@@ -130,6 +132,7 @@ export function parseSessions(text: string): { sessions: Session[]; now: number 
       repo: str(r.repo),
       branch: str(r.branch),
       model: str(r.model),
+      effort: str(r.effort),
       title: str(r.title),
       firstAsk: str(r.first_ask),
       url: str(r.url),
@@ -664,6 +667,26 @@ export function claudeCodeUri(scheme: string, sessionId: string): string {
   return `${scheme}://anthropic.claude-code/open?session=${encodeURIComponent(sessionId)}`;
 }
 
+/** The CLI could not be started at all: not installed, or not where `sheepfold.cli` says. */
+export class CliMissingError extends Error {}
+
+/**
+ * Whether a failed run means the program is not there: `ENOENT` from the OS, or, on Windows where
+ * a `.cmd` shim runs through cmd.exe, that shell's own message (it exits 1 and prints to stderr).
+ * Any other failure (a crash, a timeout, a signed-out CLI) means it is installed.
+ */
+export function missingProgram(err: { code?: unknown } | null, stderr: string, win: boolean): boolean {
+  return err?.code === 'ENOENT' || (win && /is not recognized as an internal or external command/i.test(stderr));
+}
+
+/** The Get started walkthrough: its id, and the `workbench.action.openWalkthrough` argument for a step. */
+export const WALKTHROUGH = '220labs.sheepfold#sheepfold.getStarted';
+export type WalkthroughStep = 'spacesheep' | 'regatta';
+export function walkthroughArgs(step: WalkthroughStep): { category: string; step: string } {
+  // VS Code joins the two itself: the step it selects is `<category>#<step>`.
+  return { category: WALKTHROUGH, step };
+}
+
 /** First non-empty line of the CLI's stderr, for the welcome message. */
 export function firstLine(text: string): string {
   for (const line of text.split(/\r?\n/)) {
@@ -686,6 +709,7 @@ export function tooltipFields(s: Session, fallbackMachine?: string | null): Arra
     ['Folder', s.cwd],
     ['Branch', s.branch],
     ['Model', modelField(s.model)],
+    ['Effort', s.effort],
     ['Last tool', s.lastTool],
   ];
   return fields.filter((f): f is [string, string] => f[1] !== null);
@@ -697,10 +721,24 @@ function modelField(model: string | null): string | null {
   return name && name !== model ? `${name} (${model})` : model;
 }
 
+/** How a row starts: the model's glyph (effort-coloured), its name, or neither. */
+export type ModelStyle = 'glyph' | 'name' | 'none';
+
 /**
- * `3m`, then the openability hint: `3m ↗ app`, `3m ⇄ other-machine`, `3m no transcript`.
- * Without a classification, only a remote machine is hinted (the v0.1 form). With `showModel`,
- * the model leads: `Opus 5.5 · 3m ↗ app` (the mark says the family; the name says the tier).
+ * `sheepfold.modelStyle` as it applies: `glyph` (the default), `name` or `none`, and while it is
+ * set nowhere, the deprecated `showModel: false` still means `none`.
+ */
+export function resolveModelStyle(modelStyle: { explicit: unknown; effective: unknown }, showModel: unknown): ModelStyle {
+  if (modelStyle.explicit === undefined && showModel === false) return 'none';
+  const v = modelStyle.effective;
+  return v === 'name' || v === 'none' ? v : 'glyph';
+}
+
+/**
+ * `3m`, then the openability hint: `3m ↗ app`, `3m ⇄ mD`, `3m no transcript`.
+ * Without a classification, only a remote machine is hinted (the v0.1 form). With a `style`, the
+ * model leads: `🟡 3m ↗ app` (shape: tier, colour: effort) or `Opus 5.5 · 3m ↗ app` (the mark says
+ * the family; the name says the tier). `label` shortens a machine's name (see `machineLabeler`).
  */
 export function sessionDescription(
   s: Session,
@@ -708,16 +746,87 @@ export function sessionDescription(
   local: boolean,
   c?: Classification,
   host?: string | null,
-  showModel = false,
+  style: ModelStyle | boolean = 'none',
+  label: MachineLabel = (m) => m,
 ): string {
   const t = relativeTime(s.lastAt, now);
-  const hint = c ? openHint(c, s) : !local && s.machine ? `⇄ ${s.machine}` : '';
-  const model = showModel ? modelName(s.model) : null;
-  const parts = [model ? `${model} · ${t}` : t];
+  const hint = c ? openHint(c, s, label) : !local && s.machine ? `⇄ ${label(s.machine)}` : '';
+  // In glyph style a model without a Claude tier keeps its name: its shape would say nothing.
+  const glyph = style === 'glyph' && hasClaudeTier(s.model);
+  const lead = glyph ? effortGlyph(s.model, s.effort) : style === true || style === 'name' || style === 'glyph' ? modelName(s.model) : null;
+  const parts = [lead ? (glyph ? `${lead} ${t}` : `${lead} · ${t}`) : t];
   if (hint) parts.push(hint);
   // A remote row's hint already names its machine; `host` is the toggle's name for the others.
-  if (host && !hint.startsWith('⇄')) parts.push(`@${host}`);
+  if (host && !hint.startsWith('⇄')) parts.push(`@${label(host)}`);
   return parts.join(' ');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Machine labels: a machine's name folded to a small label for a row.
+
+/** A machine's name → the label a row shows. */
+export type MachineLabel = (machine: string) => string;
+
+const SEPARATOR = /[-_. ]/;
+
+/** Two characters: the first, then the next capital or the one after a separator, else the second. */
+function twoLetters(name: string): string {
+  const c = Array.from(name);
+  for (let i = 1; i < c.length; i++) {
+    if (SEPARATOR.test(c[i])) {
+      if (i + 1 < c.length && !SEPARATOR.test(c[i + 1])) return c[0] + c[i + 1];
+    } else if (c[i] !== c[i].toLowerCase() && c[i - 1] !== c[i - 1].toUpperCase()) {
+      // A capital after a lower-case letter is a hump (`myDesk`); in an all-caps name
+      // (Windows' `DESKTOP-AB12CD`) it is not, and the letter after the separator counts.
+      return c[0] + c[i];
+    }
+  }
+  return c.slice(0, 2).join('');
+}
+
+/**
+ * Labels for `machines`: `sheepfold.machineLabels` overrides (any short string; matched as
+ * `findRemote` matches, case and a `.local`-style suffix ignored), else two characters
+ * (`myDesk` → `mD`, `build-agent` → `ba`, `laptop` → `la`). Two machines that would share an
+ * automatic label get their first three characters, and if those are equal their full names.
+ * Computed over the whole list so a label never means two machines at once. A name not in the
+ * list is labelled as if it were alone.
+ */
+export function machineLabeler(machines: ReadonlyArray<string | null>, overrides: unknown): MachineLabel {
+  const custom = new Map<string, string>();
+  if (overrides && typeof overrides === 'object' && !Array.isArray(overrides)) {
+    for (const [k, v] of Object.entries(overrides as Record<string, unknown>)) {
+      if (typeof v === 'string' && v.trim()) custom.set(stripLocalSuffix(k), v.trim());
+    }
+  }
+  const names = new Map<string, string>(); // key → the name as shown, first seen
+  for (const m of machines) {
+    if (!m) continue;
+    const bare = m.replace(HOST_SUFFIX, '');
+    if (!names.has(bare.toLowerCase())) names.set(bare.toLowerCase(), bare);
+  }
+  const widths: Array<(n: string) => string> = [twoLetters, (n) => Array.from(n).slice(0, 3).join(''), (n) => n];
+  const auto = new Map<string, string>();
+  let pending = [...names.keys()].filter((k) => !custom.has(k));
+  // Machines with an override take no part: their automatic label never shows.
+  for (let w = 0; w < widths.length && pending.length; w++) {
+    const by = new Map<string, string[]>();
+    for (const k of pending) {
+      const l = widths[w](names.get(k)!);
+      const g = by.get(l.toLowerCase());
+      if (g) g.push(k);
+      else by.set(l.toLowerCase(), [k]);
+    }
+    pending = [];
+    for (const group of by.values()) {
+      if (group.length === 1 || w === widths.length - 1) for (const k of group) auto.set(k, widths[w](names.get(k)!));
+      else pending.push(...group);
+    }
+  }
+  return (machine) => {
+    const key = stripLocalSuffix(machine);
+    return custom.get(key) ?? auto.get(key) ?? twoLetters(machine.replace(HOST_SUFFIX, ''));
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -849,12 +958,12 @@ function goneLabel(s: Pick<Session, 'cwd'>): string {
 }
 
 /** The hint after the time in a row's description. */
-export function openHint(c: Classification, s: Pick<Session, 'repo' | 'cwd' | 'machine'>): string {
+export function openHint(c: Classification, s: Pick<Session, 'repo' | 'cwd' | 'machine'>, label: MachineLabel = (m) => m): string {
   switch (c.kind) {
     case 'otherFolder':
       return `↗ ${projectKey(s)}`;
     case 'remote':
-      return s.machine ? `⇄ ${s.machine}` : '';
+      return s.machine ? `⇄ ${label(s.machine)}` : '';
     case 'noTranscript':
       return c.cwdGone ? goneLabel(s) : 'no transcript';
     case 'sdk':

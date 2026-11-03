@@ -2,7 +2,7 @@
   "name": "sheepfold",
   "displayName": "sheepfold",
   "description": "Your coding-agent sessions from spacesheep, in a VS Code sidebar, the ones that need you first. Needs spacesheep Pro.",
-  "version": "0.7.0",
+  "version": "0.9.0",
   "publisher": "220labs",
   "license": "MIT",
   "repository": {
@@ -43,21 +43,17 @@
       "sheepfold": [
         {
           "id": "sheepfold.sessions",
-          "name": "Sessions"
-        },
-        {
-          "id": "sheepfold.board",
-          "name": "Board",
-          "when": "sheepfold.helm"
-        },
-        {
-          "id": "sheepfold.meetings",
-          "name": "Meetings",
-          "when": "sheepfold.navigator"
+          "name": "spacesheep",
+          "icon": "media/spacesheep.svg"
         }
       ]
     },
     "viewsWelcome": [
+      {
+        "view": "sheepfold.sessions",
+        "contents": "Sheepfold shows your coding-agent sessions from spacesheep; the Regatta extension adds helm's board beside them. The spacesheep CLI was not found on this machine.\n[Get spacesheep](command:sheepfold.addSpacesheep)\n[Get Regatta](command:sheepfold.addRegatta)\nInstalled already? VS Code may not see your shell's PATH: set sheepfold.cli to its full path.\n[Open setting](command:workbench.action.openSettings?%5B%22sheepfold.cli%22%5D)",
+        "when": "sheepfold.status == 'missing'"
+      },
       {
         "view": "sheepfold.sessions",
         "contents": "The fold is empty: no recent sessions. They wander in once the spacesheep CLI is signed in with session reporting on.\n[Refresh](command:sheepfold.refresh)",
@@ -67,34 +63,50 @@
         "view": "sheepfold.sessions",
         "contents": "Could not count the sheep: the spacesheep CLI failed. The reason is shown above.\n[Refresh](command:sheepfold.refresh)\n[Open settings](command:workbench.action.openSettings?%5B%22sheepfold%22%5D)",
         "when": "sheepfold.status == 'error'"
-      },
+      }
+    ],
+    "walkthroughs": [
       {
-        "view": "sheepfold.board",
-        "contents": "Reading the board…",
-        "when": "sheepfold.boardStatus == 'loading'"
-      },
-      {
-        "view": "sheepfold.board",
-        "contents": "Nothing on the board: no question waits, nothing runs.",
-        "when": "sheepfold.boardStatus == 'empty'"
-      },
-      {
-        "view": "sheepfold.board",
-        "contents": "Could not read the board. The reason is shown above.\n[Refresh](command:sheepfold.board.refresh)",
-        "when": "sheepfold.boardStatus == 'error'"
-      },
-      {
-        "view": "sheepfold.meetings",
-        "contents": "No meetings in the next two days.",
-        "when": "sheepfold.meetingsStatus == 'empty'"
-      },
-      {
-        "view": "sheepfold.meetings",
-        "contents": "The navigator did not answer. The reason is shown above.\n[Refresh](command:sheepfold.meetings.refresh)",
-        "when": "sheepfold.meetingsStatus == 'error'"
+        "id": "sheepfold.getStarted",
+        "title": "Get started with Sheepfold",
+        "description": "Sheepfold lists your coding-agent sessions from spacesheep; the Regatta extension adds helm's board beside them. Add either one.",
+        "steps": [
+          {
+            "id": "spacesheep",
+            "title": "Add spacesheep",
+            "description": "Install the CLI (`npm i -g spacesheep`), sign in, and turn session reporting on. Needs spacesheep Pro.\n[spacesheep.dev](https://spacesheep.dev)",
+            "media": {
+              "markdown": "media/walkthrough/spacesheep.md"
+            },
+            "completionEvents": [
+              "onContext:sheepfold.spacesheep"
+            ]
+          },
+          {
+            "id": "regatta",
+            "title": "Add Regatta",
+            "description": "Install the Regatta extension: its regatta view shows helm's board, what waits on you in the order you act on it, and Sheepfold's rows say which sessions helm sees stalled or skippering.\n[Install Regatta](command:sheepfold.addRegatta)",
+            "media": {
+              "markdown": "media/walkthrough/regatta.md"
+            },
+            "completionEvents": [
+              "onContext:sheepfold.regatta"
+            ]
+          }
+        ]
       }
     ],
     "commands": [
+      {
+        "command": "sheepfold.addSpacesheep",
+        "title": "Add spacesheep…",
+        "category": "Sheepfold"
+      },
+      {
+        "command": "sheepfold.addRegatta",
+        "title": "Add regatta…",
+        "category": "Sheepfold"
+      },
       {
         "command": "sheepfold.refresh",
         "title": "Refresh",
@@ -169,68 +181,15 @@
         "command": "sheepfold.openById",
         "title": "Open Session by ID",
         "category": "Sheepfold"
-      },
-      {
-        "command": "sheepfold.board.refresh",
-        "title": "Refresh the Board",
-        "category": "Sheepfold",
-        "icon": "$(refresh)"
-      },
-      {
-        "command": "sheepfold.board.open",
-        "title": "Open",
-        "category": "Sheepfold"
-      },
-      {
-        "command": "sheepfold.board.openOnGitHub",
-        "title": "Open on GitHub",
-        "category": "Sheepfold",
-        "icon": "$(github)"
-      },
-      {
-        "command": "sheepfold.meetings.refresh",
-        "title": "Refresh Meetings",
-        "category": "Sheepfold",
-        "icon": "$(refresh)"
-      },
-      {
-        "command": "sheepfold.meetings.start",
-        "title": "Start the Navigator",
-        "category": "Sheepfold",
-        "icon": "$(play)"
-      },
-      {
-        "command": "sheepfold.meetings.stop",
-        "title": "Stop Listening",
-        "category": "Sheepfold",
-        "icon": "$(debug-stop)"
-      },
-      {
-        "command": "sheepfold.meetings.openLive",
-        "title": "Open the Live Page",
-        "category": "Sheepfold",
-        "icon": "$(link-external)"
-      },
-      {
-        "command": "sheepfold.meetings.openBrief",
-        "title": "Open the Brief",
-        "category": "Sheepfold",
-        "icon": "$(book)"
-      },
-      {
-        "command": "sheepfold.meetings.prepareBrief",
-        "title": "Prepare the Brief",
-        "category": "Sheepfold",
-        "icon": "$(sparkle)"
-      },
-      {
-        "command": "sheepfold.board.toggleFold",
-        "title": "Show More or Fewer",
-        "category": "Sheepfold"
       }
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "sheepfold.addRegatta",
+          "when": "view == sheepfold.sessions && !sheepfold.regatta",
+          "group": "9_add"
+        },
         {
           "command": "sheepfold.refresh",
           "when": "view == sheepfold.sessions",
@@ -249,16 +208,6 @@
         {
           "command": "sheepfold.toggleInactiveOff",
           "when": "view == sheepfold.sessions && sheepfold.showAllInactive",
-          "group": "navigation"
-        },
-        {
-          "command": "sheepfold.board.refresh",
-          "when": "view == sheepfold.board",
-          "group": "navigation"
-        },
-        {
-          "command": "sheepfold.meetings.refresh",
-          "when": "view == sheepfold.meetings",
           "group": "navigation"
         }
       ],
@@ -292,46 +241,6 @@
           "command": "sheepfold.revealFolder",
           "when": "view == sheepfold.sessions && viewItem =~ /local/",
           "group": "2_open"
-        },
-        {
-          "command": "sheepfold.board.openOnGitHub",
-          "when": "view == sheepfold.board && viewItem =~ /hasGitHub/",
-          "group": "inline"
-        },
-        {
-          "command": "sheepfold.board.openOnGitHub",
-          "when": "view == sheepfold.board && viewItem =~ /hasGitHub/",
-          "group": "0_open"
-        },
-        {
-          "command": "sheepfold.meetings.start",
-          "when": "view == sheepfold.meetings && viewItem =~ /startable/",
-          "group": "inline"
-        },
-        {
-          "command": "sheepfold.meetings.start",
-          "when": "view == sheepfold.meetings && viewItem =~ /startable/",
-          "group": "0_start"
-        },
-        {
-          "command": "sheepfold.meetings.openBrief",
-          "when": "view == sheepfold.meetings && viewItem =~ /hasBrief/",
-          "group": "1_brief"
-        },
-        {
-          "command": "sheepfold.meetings.prepareBrief",
-          "when": "view == sheepfold.meetings && viewItem =~ /startable/",
-          "group": "1_brief"
-        },
-        {
-          "command": "sheepfold.meetings.openLive",
-          "when": "view == sheepfold.meetings && viewItem == liveMeeting",
-          "group": "inline"
-        },
-        {
-          "command": "sheepfold.meetings.stop",
-          "when": "view == sheepfold.meetings && viewItem =~ /liveMeeting|leftoverMeeting/",
-          "group": "inline"
         }
       ],
       "editor/title": [
@@ -342,6 +251,14 @@
         }
       ],
       "commandPalette": [
+        {
+          "command": "sheepfold.addSpacesheep",
+          "when": "sheepfold.spacesheepMissing"
+        },
+        {
+          "command": "sheepfold.addRegatta",
+          "when": "!sheepfold.regatta"
+        },
         {
           "command": "sheepfold.openInBrowser",
           "when": "false"
@@ -380,46 +297,6 @@
         },
         {
           "command": "sheepfold.openById",
-          "when": "false"
-        },
-        {
-          "command": "sheepfold.board.open",
-          "when": "false"
-        },
-        {
-          "command": "sheepfold.board.openOnGitHub",
-          "when": "false"
-        },
-        {
-          "command": "sheepfold.meetings.openLive",
-          "when": "false"
-        },
-        {
-          "command": "sheepfold.meetings.openBrief",
-          "when": "false"
-        },
-        {
-          "command": "sheepfold.meetings.prepareBrief",
-          "when": "false"
-        },
-        {
-          "command": "sheepfold.meetings.stop",
-          "when": "false"
-        },
-        {
-          "command": "sheepfold.board.refresh",
-          "when": "sheepfold.helm"
-        },
-        {
-          "command": "sheepfold.meetings.refresh",
-          "when": "sheepfold.navigator"
-        },
-        {
-          "command": "sheepfold.meetings.start",
-          "when": "sheepfold.navigator"
-        },
-        {
-          "command": "sheepfold.board.toggleFold",
           "when": "false"
         }
       ]
@@ -539,35 +416,36 @@
         "sheepfold.nudges": {
           "type": "boolean",
           "default": true,
-          "description": "Show a status-bar nudge for 15 seconds when a session starts needing you or finishes, and from five minutes before a meeting until the navigator listens. A click goes to it."
+          "description": "Show a status-bar nudge for 15 seconds when a session starts needing you or finishes. A click goes to it."
+        },
+        "sheepfold.modelStyle": {
+          "type": "string",
+          "enum": [
+            "glyph",
+            "name",
+            "none"
+          ],
+          "enumDescriptions": [
+            "One emoji at the start of the row: its shape is the model's tier (Opus a circle, Sonnet and Haiku a square, Fable a heart), its colour the session's effort (low blue, medium green, high yellow, xhigh orange, max red, unknown white). Effort is read from the session's transcript, so a session on another machine shows white.",
+            "The model's name: \"Opus 5.5 · 3m\".",
+            "Nothing: the row starts with the time."
+          ],
+          "default": "glyph",
+          "description": "How a session's row says which model runs it. The row's icon is the model's mark either way."
         },
         "sheepfold.showModel": {
           "type": "boolean",
           "default": true,
-          "description": "Name each session's model at the start of its row (\"Opus 5.5 · 3m\"). The row's icon is the model's mark either way."
+          "description": "Deprecated: use sheepfold.modelStyle.",
+          "markdownDeprecationMessage": "Use `#sheepfold.modelStyle#`. `false` still means `none` while `#sheepfold.modelStyle#` is unset."
         },
-        "sheepfold.regatta.enabled": {
-          "type": "boolean",
-          "default": true,
-          "description": "Show Regatta's helm board and the navigator's meetings where the regatta CLI is installed. Off: Sheepfold never runs it."
-        },
-        "sheepfold.regatta.cli": {
-          "type": "string",
-          "default": "",
-          "scope": "machine",
-          "description": "The regatta CLI to run. Empty: `regatta` on PATH, else the clone $REGATTA_HOME names, else the one in the regatta config dir's `home` file. A leading ~/ is expanded."
-        },
-        "sheepfold.regatta.boardFile": {
-          "type": "string",
-          "default": "",
-          "scope": "machine",
-          "description": "The board file helm’s poll writes. Empty: $PLAN_CACHE_DIR/overview/state.json, else Library/Caches/plan/overview/state.json in your home folder (helm’s default). Read whatever its age (the view says it once it is over 15 minutes old); the refresh button asks the CLI for a fresh board (over a minute: it reads every repo’s pull requests), as does a missing file, at most every 30 minutes."
-        },
-        "sheepfold.regatta.perSection": {
-          "type": "number",
-          "default": 5,
-          "minimum": 0,
-          "description": "Rows each Board section shows before the fold; click \"N more in the fold…\" for the rest. Sessions waiting on you and blocked work always show whole."
+        "sheepfold.machineLabels": {
+          "type": "object",
+          "default": {},
+          "description": "A short label for a machine on a row, keyed by the machine name the session list shows (case and a trailing .local, .lan or .home ignored): any short text or one emoji. Example: { \"server\": \"🖥️\" }. A machine without one gets two characters of its name (myDesk: mD; laptop: la); two that would share one get three, or the full name. The tooltip and the view's description keep the full name.",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       }
     }

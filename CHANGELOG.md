@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.9.0
+
+- The **regatta** view (helm's board) and the **Meetings** view moved to the Regatta extension
+  (`220labs.regatta`, built in the regatta repo); Sheepfold keeps the **spacesheep** view. Gone
+  with them: their commands, the meeting nudge and the `sheepfold.regatta.enabled`, `.cli`,
+  `.boardFile` and `.perSection` settings (Regatta has its own). Sheepfold no longer runs the
+  `regatta` CLI.
+- helm's word on a session row (`stalled`, `skipper`, the reason in the tooltip) now comes from
+  the Regatta extension's API when it is installed; without it no row carries one. Sheepfold
+  looks for it at startup and whenever extensions are installed or removed, and uses it only when
+  it speaks `apiVersion: 1`.
+- Sheepfold's `activate()` returns an API of its own (`apiVersion: 1`: `sessionLabel`,
+  `sessionIcon`, `openSession`, `openPage`, `onDidChangeSessions`), so the board's session rows
+  keep Sheepfold's titles and marks and open sessions as a click here does. Neither extension
+  depends on the other.
+- **Add regatta…** opens the Regatta extension's listing; the walkthrough's Regatta step says to
+  install it.
+- The spacesheep view no longer hides without its CLI while Regatta is installed: it is
+  Sheepfold's only view, and its container would vanish with it, the CLI-missing welcome too.
+
+## 0.8.0
+
+- The views are named for what feeds them: **spacesheep** (the sessions list, was "Sessions") and
+  **regatta** (helm's board, was "Board"), each with its logo (`media/spacesheep.svg`, Sheepfold's
+  own drawing of a sheep under a star; `media/regatta.svg`, Regatta's mark drawn for 16 to 24 px,
+  taken from Regatta's design work, one attribute dropped). The view ids are
+  unchanged, so layouts you moved around stay.
+- A session row starts with one glyph instead of the model's name: its shape is the model's tier
+  (Opus a circle, Sonnet and Haiku a square, Fable a heart; a model that is not Claude's keeps its name) and its colour
+  the session's effort (low blue, medium green, high yellow, xhigh orange, max red, unknown white):
+  `🟡 3m ⇄ mD`. Effort is read from the end of the session's transcript on this machine (the newest
+  turn's; the tail is read again only when the file grew), or from the spacesheep CLI if it ever
+  sends one; a session on another machine is white. The tooltip adds an `Effort` line.
+  `sheepfold.modelStyle` (`glyph`, `name`, `none`) replaces `sheepfold.showModel`, which is
+  deprecated: `false` still means `none` while `modelStyle` is unset.
+- Machine names are folded to a small label in a row (`⇄ mD`, and `@mB` from the host button): the
+  first character plus the next capital or the one after a separator (`myDesk` is `mD`,
+  `build-agent` `ba`, `laptop` `la`); two machines that would share one get three characters, then
+  their full names. New setting `sheepfold.machineLabels` sets any short text or emoji per machine.
+  The tooltip and the view's description keep the full name.
+- A tool that is not installed takes no sidebar space. Without the spacesheep CLI the spacesheep
+  view hides, unless Regatta is not there either (a container with no view would vanish), when it
+  stays with a short welcome; without Regatta the regatta and Meetings views were already hidden.
+  Each stays one click away: **Add regatta…** (the spacesheep view's `…` menu) and **Add
+  spacesheep…** (the regatta view's) open a "Get started with Sheepfold" walkthrough at that
+  tool's step, and the welcome has the same two buttons. Regatta installed later is found when
+  the window next takes focus.
+
 ## 0.7.0
 
 - A session's icon is its model's mark, drawn by its state: in colour and turning while it

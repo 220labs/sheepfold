@@ -33,6 +33,7 @@ function mk(id: string, over: Partial<Session> = {}): Session {
     repo: 'github.com/example/app',
     branch: 'main',
     model: 'model-x',
+    effort: null,
     title: `session ${id}`,
     firstAsk: null,
     url: null,

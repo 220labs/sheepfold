@@ -153,6 +153,65 @@ export function scanTranscript(file: string): TranscriptInfo {
   return { found: true, hasUser, firstUser, entrypoint };
 }
 
+/** How much of a transcript's end is read first for its effort. */
+export const TAIL_LIMIT = 64 * 1024;
+/**
+ * How far the read widens (doubling from TAIL_LIMIT) when the tail held no assistant turn: a
+ * single tool result or attachment line can run past 100 KB and hide the turn before it.
+ */
+export const TAIL_MAX = 1024 * 1024;
+
+/**
+ * The effort of a transcript's newest assistant turn: Claude Code writes a top-level `effort`
+ * (`high`, `xhigh`, …) on every `"type":"assistant"` line, set per turn, so the last one counts.
+ * Reads the last TAIL_LIMIT bytes, doubling up to TAIL_MAX while no assistant line with one is
+ * found, and parses whole lines from the end; never a regex over the text, since a tool's input
+ * inside a line can hold an `effort` key of its own. Null: no readable file, or no assistant
+ * line with one in the last TAIL_MAX bytes.
+ */
+export function tailEffort(file: string): string | null {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch {
+    return null;
+  }
+  try {
+    const size = fs.fstatSync(fd).size;
+    for (let limit = TAIL_LIMIT; ; limit *= 2) {
+      // From one byte before the window, so the first piece is the cut line's end, or empty
+      // when the window starts on a line boundary; either way it is dropped below.
+      const start = Math.max(0, size - limit - 1);
+      const buf = Buffer.alloc(size - start);
+      let got = 0;
+      while (got < buf.length) {
+        const n = fs.readSync(fd, buf, got, buf.length - got, start + got);
+        if (n <= 0) break;
+        got += n;
+      }
+      const lines = buf.subarray(0, got).toString('utf8').split('\n');
+      if (start > 0) lines.shift();
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i].trim();
+        if (!line) continue;
+        let obj: unknown;
+        try {
+          obj = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        const o = obj as { type?: unknown; effort?: unknown } | null;
+        if (o && typeof o === 'object' && o.type === 'assistant' && typeof o.effort === 'string') return o.effort;
+      }
+      if (start === 0 || limit >= TAIL_MAX) return null;
+    }
+  } catch {
+    return null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
  * The folder name Claude Code keeps a cwd's transcripts under, `<configDir>/projects/<name>`:
  * every character but an ASCII letter or digit becomes `-` (`/a/b_c` → `-a-b-c`, `C:\\x` →
@@ -187,8 +246,10 @@ export class TranscriptIndex {
   private known = new Map<string, string>();
   private scans = new Map<string, Scan>();
   private touched = new Set<string>();
-  /** How many listings and scans ran; for tests. */
-  readonly stats = { listings: 0, scans: 0 };
+  /** path → the size an effort was read at, and what it was. */
+  private efforts = new Map<string, { size: number; effort: string | null }>();
+  /** How many listings, scans and tail reads ran; for tests. */
+  readonly stats = { listings: 0, scans: 0, tails: 0 };
 
   constructor(private configDir: string) {}
 
@@ -197,6 +258,7 @@ export class TranscriptIndex {
       this.configDir = dir;
       this.scans.clear();
       this.known.clear();
+      this.efforts.clear();
     }
     this.reset();
   }
@@ -204,6 +266,7 @@ export class TranscriptIndex {
   reset(): void {
     this.byId = null;
     for (const file of [...this.scans.keys()]) if (!this.touched.has(file)) this.scans.delete(file);
+    for (const file of [...this.efforts.keys()]) if (!this.touched.has(file)) this.efforts.delete(file);
     for (const [id, file] of [...this.known]) if (!this.touched.has(file)) this.known.delete(id);
     this.touched.clear();
   }
@@ -276,6 +339,24 @@ export class TranscriptIndex {
     const finished = info.found && (info.firstUser !== null || st.size > SCAN_LIMIT);
     this.scans.set(file, { mtimeMs: st.mtimeMs, size: st.size, info, finished });
     return info;
+  }
+
+  /**
+   * The effort of the session's newest turn (see `tailEffort`), null when its transcript is not
+   * here. Rows re-render every 20 s, so the tail is read again only when the file's size changed.
+   */
+  effort(sessionId: string, cwd: string | null = null): string | null {
+    const hit = this.locate(sessionId, cwd);
+    if (!hit) return null;
+    const { file, st } = hit;
+    this.touched.add(file);
+    const prev = this.efforts.get(file);
+    if (prev && prev.size === st.size) return prev.effort;
+    this.stats.tails++;
+    // A file that only grew keeps its last known effort when the new tail finds none.
+    const effort = tailEffort(file) ?? (prev && st.size > prev.size ? prev.effort : null);
+    this.efforts.set(file, { size: st.size, effort });
+    return effort;
   }
 }
 
