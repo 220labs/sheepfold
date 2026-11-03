@@ -39,6 +39,13 @@ import {
   isActive,
   isLocal,
   refreshDelaySeconds,
+  MachineLabel,
+  CliMissingError,
+  WalkthroughStep,
+  machineLabeler,
+  missingProgram,
+  walkthroughArgs,
+  ModelStyle,
   machineName,
   mirrorSessionUrl,
   moreLabel,
@@ -52,6 +59,7 @@ import {
   tally,
   projectKey,
   resolveConfigDir,
+  resolveModelStyle,
   sessionDescription,
   sessionLabel,
   sshFolderUri,
@@ -70,8 +78,7 @@ import {
   writePendingOverSsh,
 } from './local';
 import { markFile, modelFamily } from './marks';
-import { HelmNote } from './regatta';
-import { RegattaHandle, activateRegatta } from './regattaView';
+import { HelmNote, LinkHost, REGATTA_ID, RegattaLink } from './regattaLink';
 
 const CLAUDE_OPEN_COMMAND = 'claude-vscode.editor.open';
 // Its id as `vscode.extensions.getExtension` takes it (the manifest says `Anthropic`; ids
@@ -138,10 +145,9 @@ function runCli(cli: string, args: readonly string[] = ['sessions', 'list', '--l
       { timeout, maxBuffer: 32 * 1024 * 1024, windowsHide: true, shell: win },
       (err, stdout, stderr) => {
         if (err) {
-          const code = (err as NodeJS.ErrnoException).code;
           // Through cmd.exe a missing program is not ENOENT but its own message.
-          if (code === 'ENOENT' || (win && /is not recognized as an internal or external command/i.test(String(stderr)))) {
-            reject(new Error(`spacesheep CLI not found (${cli}). Set sheepfold.cli to its full path.`));
+          if (missingProgram(err as NodeJS.ErrnoException, String(stderr), win)) {
+            reject(new CliMissingError(`spacesheep CLI not found (${cli}). Set sheepfold.cli to its full path.`));
           } else {
             reject(new Error(firstLine(String(stderr)) || err.message));
           }
@@ -170,10 +176,13 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
   nudge: Nudge | null = null;
   // Scopes whose cap the user lifted; in memory only.
   private readonly expanded = new Set<string>();
-  // What regatta's helm says about rows (stalled, a skipper), by session id; empty without it.
-  private helmNotes = new Map<string, HelmNote>();
+  // What regatta's helm says about rows (stalled, a skipper), by session id, from the Regatta
+  // extension (src/regattaLink.ts); empty without it.
+  private helmNotes: ReadonlyMap<string, HelmNote> = new Map();
   private now = Date.now();
   error: string | null = null;
+  /** The last run failed because the CLI is not installed (and no run has worked since). */
+  missing = false;
   loaded = false;
 
   constructor(private readonly state: vscode.Memento) {}
@@ -196,15 +205,32 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
     this.rebuild();
   }
 
-  setHelmNotes(notes: Map<string, HelmNote>): void {
-    const same = notes.size === this.helmNotes.size && [...notes].every(([id, n]) => this.helmNotes.get(id)?.line === n.line);
+  /** The link calls this only when the notes or Regatta's presence changed, so every call repaints. */
+  setHelmNotes(notes: ReadonlyMap<string, HelmNote>): void {
     this.helmNotes = notes;
-    if (!same) this.changed.fire(undefined);
+    this.changed.fire(undefined);
   }
 
   toggleMore(scope: string): void {
     if (!this.expanded.delete(scope)) this.expanded.add(scope);
     this.rebuild();
+  }
+
+  // Machine labels over every machine in the list (and this one), kept until the list or the
+  // setting changes.
+  private labels: { sessions: Session[]; key: string; label: MachineLabel } | null = null;
+
+  private labeler(): MachineLabel {
+    const overrides = settings().get<unknown>('machineLabels');
+    const key = JSON.stringify(overrides ?? null) + '|' + thisMachine();
+    if (!this.labels || this.labels.sessions !== this.sessions || this.labels.key !== key) {
+      this.labels = {
+        sessions: this.sessions,
+        key,
+        label: machineLabeler([thisMachine(), ...this.sessions.map((s) => s.machine)], overrides),
+      };
+    }
+    return this.labels.label;
   }
 
   /** Regroup the rows already fetched (cap and toggle changes need no CLI run). */
@@ -239,10 +265,14 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
       this.previous = stateMap(parsed.sessions);
       this.classes = new Map();
       for (const s of parsed.sessions) {
+        const here = isLocal(s.machine, hostname, localMachines, cliMachine);
+        // Effort: the CLI's, else the newest turn of a transcript on this machine; a remote
+        // session's stays unknown.
+        if (!s.effort && here) s.effort = this.index.effort(s.sessionId, s.cwd ? expandHome(s.cwd, home) : null);
         this.classes.set(
           s.sessionId,
           classify(s, {
-            local: isLocal(s.machine, hostname, localMachines, cliMachine),
+            local: here,
             folders,
             home,
             transcript: (id, cwd) => this.index.info(id, cwd),
@@ -252,11 +282,13 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
         );
       }
       this.error = null;
+      this.missing = false;
     } catch (e) {
       this.sessions = [];
       this.classes = new Map();
       this.nudge = null;
       this.error = e instanceof Error ? e.message : String(e);
+      this.missing = e instanceof CliMissingError;
     }
     this.loaded = true;
     this.rebuild();
@@ -278,8 +310,9 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
     return sessionLabel(s, this.classes.get(s.sessionId)?.firstUser);
   }
 
-  get status(): 'loading' | 'error' | 'empty' | 'ok' {
+  get status(): 'loading' | 'missing' | 'error' | 'empty' | 'ok' {
     if (!this.loaded) return 'loading';
+    if (this.missing) return 'missing';
     if (this.error) return 'error';
     return this.groups.length === 0 ? 'empty' : 'ok';
   }
@@ -359,7 +392,8 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
         local,
         c,
         this.showHosts ? (s.machine ? machineName(s.machine) : thisMachine()) : null,
-        settings().get<boolean>('showModel', true),
+        modelStyle(),
+        this.labeler(),
       ),
       note?.word,
     ]
@@ -392,6 +426,21 @@ function iconFor(s: Session): vscode.TreeItem['iconPath'] {
     light: vscode.Uri.joinPath(marksDir, markFile(family, look, 'light')),
     dark: vscode.Uri.joinPath(marksDir, markFile(family, look, 'dark')),
   };
+}
+
+/** `sheepfold.modelStyle`; the old `showModel: false` still means `none` if modelStyle is unset. */
+function modelStyle(): ModelStyle {
+  const cfg = settings();
+  const set = cfg.inspect<string>('modelStyle');
+  return resolveModelStyle(
+    { explicit: set?.workspaceFolderValue ?? set?.workspaceValue ?? set?.globalValue, effective: cfg.get<string>('modelStyle', 'glyph') },
+    cfg.get<boolean>('showModel'),
+  );
+}
+
+/** The Get started walkthrough at a tool's step: how to add a tool that is not installed. */
+function openWalkthrough(step: WalkthroughStep): Thenable<unknown> {
+  return vscode.commands.executeCommand('workbench.action.openWalkthrough', walkthroughArgs(step));
 }
 
 function remoteFor(s: Session) {
@@ -513,8 +562,9 @@ async function forwardedMirror(base: string): Promise<string | null> {
 }
 
 /**
- * Any page from the Board view: a spacesheep page (a doc's course page) in the mirror's tab as a
- * session page opens, any other page (GitHub) in the browser, which it would refuse to be framed.
+ * Any page Regatta's board opens through SheepfoldApi.openPage: a spacesheep page (a doc's course
+ * page) in the mirror's tab as a session page opens, any other page (GitHub) in the browser, which
+ * it would refuse to be framed.
  */
 async function openPage(url: string): Promise<void> {
   if (openIn() === 'editor' && mirrorPageUrl(url, 'http://localhost', siteOrigin)) {
@@ -831,7 +881,24 @@ function sessionOf(arg: unknown): Session | undefined {
   return node && node.kind === 'session' ? node.session : undefined;
 }
 
-export function activate(context: vscode.ExtensionContext): void {
+/**
+ * What Sheepfold's `activate()` returns, for the Regatta extension (`220labs.regatta`): its board
+ * rows take a session's label and mark from here and open sessions and pages through it. The
+ * contract is apiVersion 1 on each side (src/regattaLink.ts has Regatta's half).
+ */
+export interface SheepfoldApi {
+  readonly apiVersion: 1;
+  sessionLabel(id: string): string | null;
+  sessionIcon(id: string): vscode.TreeItem['iconPath'] | undefined;
+  /** Open a session Sheepfold lists; false when it lists none with that id. */
+  openSession(id: string): Promise<boolean>;
+  /** A spacesheep page in the mirror's tab when it runs, any other page in the browser. */
+  openPage(url: string): Promise<void>;
+  /** The session list changed: labels and marks may have. */
+  onDidChangeSessions: vscode.Event<void>;
+}
+
+export function activate(context: vscode.ExtensionContext): SheepfoldApi {
   marksDir = vscode.Uri.joinPath(context.extensionUri, 'media', 'marks');
   readCli();
   log = vscode.window.createOutputChannel('Sheepfold', { log: true });
@@ -852,9 +919,10 @@ export function activate(context: vscode.ExtensionContext): void {
   publishToggles();
 
   let timer: NodeJS.Timeout | undefined;
-  // Set once the Board and Meetings views start, below; until then nothing to tell.
-  let regatta: RegattaHandle | undefined;
   let running = false;
+  // Regatta's board takes its session rows' titles and marks from this list.
+  const sessionsChanged = new vscode.EventEmitter<void>();
+  context.subscriptions.push(sessionsChanged);
 
   // The nudge: one status-bar item, shown for a while when a session starts needing you or
   // finishes. A click opens that session, or the view when there are several.
@@ -878,14 +946,19 @@ export function activate(context: vscode.ExtensionContext): void {
   const publish = () => {
     view.description = thisMachine();
     void vscode.commands.executeCommand('setContext', 'sheepfold.status', provider.status);
+    // Left unset until the first run is over, so a view that hides on it starts shown.
+    if (provider.loaded) {
+      void vscode.commands.executeCommand('setContext', 'sheepfold.spacesheep', !provider.missing);
+      void vscode.commands.executeCommand('setContext', 'sheepfold.spacesheepMissing', provider.missing);
+    }
     const groups = provider.groupList;
     const { needsYou } = tally(groups);
     const tip = badgeTooltip(needsYou);
     view.badge = tip ? { value: needsYou, tooltip: tip } : undefined;
-    view.message = provider.error ?? quietLine(groups) ?? undefined;
+    // A missing CLI is the welcome's to say, not the line above the tree.
+    view.message = (provider.missing ? undefined : provider.error) ?? quietLine(groups) ?? undefined;
     if (provider.nudge && settings().get<boolean>('nudges', true)) showNudge(provider.nudge);
-    // The Board's session rows take their titles and marks from this list.
-    regatta?.sessionsChanged();
+    sessionsChanged.fire();
   };
   const refresh = async () => {
     if (running) return;
@@ -922,8 +995,7 @@ export function activate(context: vscode.ExtensionContext): void {
       schedule();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      // Regatta's own settings are the Board's (regattaView): no sessions list for them.
-      if (e.affectsConfiguration('sheepfold') && !e.affectsConfiguration('sheepfold.regatta')) {
+      if (e.affectsConfiguration('sheepfold')) {
         void refresh().then(schedule);
       }
     }),
@@ -948,6 +1020,9 @@ export function activate(context: vscode.ExtensionContext): void {
       await provider.setShowAllInactive(true);
       publishToggles();
     }),
+    vscode.commands.registerCommand('sheepfold.addSpacesheep', () => openWalkthrough('spacesheep')),
+    // Regatta is its own extension: its listing, where Install is one click.
+    vscode.commands.registerCommand('sheepfold.addRegatta', () => vscode.commands.executeCommand('extension.open', REGATTA_ID)),
     vscode.commands.registerCommand('sheepfold.toggleInactiveOff', async () => {
       await provider.setShowAllInactive(false);
       publishToggles();
@@ -997,16 +1072,23 @@ export function activate(context: vscode.ExtensionContext): void {
 
   void refresh().then(schedule);
 
-  regatta = activateRegatta(context, {
-    log: () => log,
-    openPage,
-    openSession: async (id) => {
-      const s = provider.sessionById(id);
-      const c = s && provider.classOf(s);
-      if (!s || !c) return false;
-      await openSession(s, c);
-      return true;
-    },
+  // The Regatta extension, when installed: helm's notes on the rows. Looked for now and on every
+  // change to the installed extensions, never awaited here (Regatta looks for Sheepfold the same
+  // way; two activations each awaiting the other's would wait for ever).
+  const host: LinkHost = {
+    getExtension: (id) => vscode.extensions.getExtension(id),
+    log: (level, line) => (level === 'warn' ? log?.warn(line) : log?.info(line)),
+  };
+  const link = new RegattaLink(host, () => {
+    provider.setHelmNotes(link.notes);
+    // The Add item and the walkthrough step key on it.
+    void vscode.commands.executeCommand('setContext', 'sheepfold.regatta', link.installed);
+  });
+  context.subscriptions.push(link, vscode.extensions.onDidChange(() => void link.look()));
+  void link.look();
+
+  return {
+    apiVersion: 1,
     sessionLabel: (id) => {
       const s = provider.sessionById(id);
       return s ? provider.label(s) : null;
@@ -1015,9 +1097,16 @@ export function activate(context: vscode.ExtensionContext): void {
       const s = provider.sessionById(id);
       return s ? iconFor(s) : undefined;
     },
-    setHelmNotes: (notes) => provider.setHelmNotes(notes),
-    nudgesOn: () => settings().get<boolean>('nudges', true),
-  });
+    openSession: async (id) => {
+      const s = provider.sessionById(id);
+      const c = s && provider.classOf(s);
+      if (!s || !c) return false;
+      await openSession(s, c);
+      return true;
+    },
+    openPage,
+    onDidChangeSessions: sessionsChanged.event,
+  };
 }
 
 export function deactivate(): void {}

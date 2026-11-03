@@ -17,6 +17,9 @@ import {
   readCliSettings,
   readPending,
   scanTranscript,
+  TAIL_LIMIT,
+  TAIL_MAX,
+  tailEffort,
   writePending,
   writePendingOverSsh,
 } from '../local';
@@ -360,4 +363,61 @@ test('scan returns the first entrypoint a line carries', () => {
   assert.equal(idx.info('sdk').entrypoint, 'sdk-cli');
   assert.equal(idx.info('plain').entrypoint, 'cli');
   assert.equal(idx.info('none').entrypoint, null);
+});
+
+// ---- v0.8: the effort of a transcript's newest turn ---------------------------------------------
+
+test('tailEffort takes the newest assistant line with a string effort', () => {
+  const dir = tmp();
+  const file = writeTranscript(dir, '-p', 's1', [
+    { type: 'user', message: { content: 'hi' } },
+    { type: 'assistant', effort: 'low', message: { content: 'a' } },
+    { type: 'assistant', effort: 'xhigh', message: { content: 'b' } },
+    { type: 'user', effort: 'max', message: { content: 'not an assistant line' } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', input: { effort: 'max' } }] } },
+  ]);
+  assert.equal(tailEffort(file), 'xhigh', 'newest assistant turn that has one; a tool input is not a turn');
+  assert.equal(tailEffort(path.join(dir, 'missing.jsonl')), null);
+  const none = writeTranscript(dir, '-p', 's2', [{ type: 'user', message: { content: 'hi' } }]);
+  assert.equal(tailEffort(none), null);
+  const num = writeTranscript(dir, '-p', 's3', [{ type: 'assistant', effort: 5 }]);
+  assert.equal(tailEffort(num), null, 'a number is no effort');
+});
+
+test('tailEffort reads only the end of a big file and skips a cut first line', () => {
+  const dir = tmp();
+  const pad = { type: 'user', message: { content: 'x'.repeat(2000) } };
+  const head = [{ type: 'assistant', effort: 'low' }, ...Array.from({ length: 60 }, () => pad)];
+  const file = writeTranscript(dir, '-p', 'big', head);
+  assert.ok(fs.statSync(file).size > TAIL_LIMIT);
+  assert.equal(tailEffort(file), 'low', 'no turn in the first tail: the read widens to the early one');
+  const far = writeTranscript(dir, '-p', 'far', [{ type: 'assistant', effort: 'low' }, { type: 'user', message: { content: 'x'.repeat(TAIL_MAX) } }]);
+  assert.equal(tailEffort(far), null, 'a turn beyond TAIL_MAX is not read');
+  fs.appendFileSync(file, JSON.stringify({ type: 'assistant', effort: 'max' }) + '\n');
+  assert.equal(tailEffort(file), 'max');
+  // a tail that starts inside a line must not read that fragment as JSON
+  const cut = path.join(dir, 'cut.jsonl');
+  const frag = `${'y'.repeat(TAIL_LIMIT)}"effort":"low"}\n`;
+  fs.writeFileSync(cut, frag + JSON.stringify({ type: 'assistant', effort: 'medium' }) + '\n');
+  assert.equal(tailEffort(cut), 'medium');
+  fs.writeFileSync(cut, 'not json\n' + JSON.stringify({ type: 'assistant', effort: 'high' }) + '\n{"type":"assis');
+  assert.equal(tailEffort(cut), 'high', 'a half-written last line is skipped');
+});
+
+test('TranscriptIndex.effort re-reads only when the size changed', () => {
+  const dir = tmp();
+  const file = writeTranscript(dir, '-work-app', 'sess1', [{ type: 'assistant', effort: 'high' }]);
+  const idx = new TranscriptIndex(dir);
+  assert.equal(idx.effort('sess1', '/work/app'), 'high');
+  assert.equal(idx.effort('sess1', '/work/app'), 'high');
+  assert.equal(idx.stats.tails, 1, 'the second look read nothing');
+  fs.appendFileSync(file, JSON.stringify({ type: 'assistant', effort: 'max' }) + '\n');
+  assert.equal(idx.effort('sess1', '/work/app'), 'max');
+  assert.equal(idx.stats.tails, 2);
+  idx.reset();
+  assert.equal(idx.effort('nothing', '/work/app'), null, 'no transcript here: unknown');
+  idx.reset();
+  idx.reset();
+  assert.equal(idx.effort('sess1', '/work/app'), 'max');
+  assert.equal(idx.stats.tails, 3, 'a file not looked up between two resets is forgotten');
 });

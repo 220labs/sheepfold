@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import {
   DEFAULT_DISPATCHED_PATTERN,
   EXAMPLE_DISPATCHED_PATTERN,
@@ -13,6 +15,11 @@ import {
   groupLayout,
   isActive,
   isDispatched,
+  CliMissingError,
+  WALKTHROUGH,
+  machineLabeler,
+  missingProgram,
+  walkthroughArgs,
   machineName,
   moreLabel,
   scopeKey,
@@ -69,6 +76,7 @@ function mk(over: Partial<Session> = {}): Session {
     repo: 'github.com/example/app',
     branch: 'main',
     model: 'model-x',
+    effort: null,
     title: 'Fix the thing',
     firstAsk: 'please fix the thing',
     url: null,
@@ -854,4 +862,117 @@ test('caps are per group and per node; the lift is per scope; the global toggle 
   assert.equal(all.dispatched?.inactive.length, 3);
   // the flat list and the description still count every visible row
   assert.equal(g.sessions.length, 6);
+});
+
+// ---- v0.8: machine labels ---------------------------------------------------------------------
+
+test('machineLabeler: two characters from the name', () => {
+  const l = machineLabeler(['myDesk', 'myBook', 'build-agent', 'laptop'], undefined);
+  assert.equal(l('myDesk'), 'mD');
+  assert.equal(l('myBook'), 'mB');
+  assert.equal(l('build-agent'), 'ba');
+  const w = machineLabeler(['DESKTOP-AB12CD', 'DESKTOP-XY34ZW'], undefined);
+  assert.equal(w('DESKTOP-AB12CD'), 'DA', 'all caps: the letter after the separator');
+  assert.equal(w('DESKTOP-XY34ZW'), 'DX');
+  assert.equal(l('laptop'), 'la');
+  const odd = machineLabeler(['dev_box', 'my.mac', 'old pc', 'x', 'node-'], undefined);
+  assert.equal(odd('dev_box'), 'db', 'after an underscore');
+  assert.equal(odd('my.mac'), 'mm', 'after a dot');
+  assert.equal(odd('old pc'), 'op', 'after a space');
+  assert.equal(odd('x'), 'x', 'one character');
+  assert.equal(odd('node-'), 'no', 'a trailing separator has nothing after it: the second character');
+});
+
+test('machineLabeler: a .local suffix and case are ignored, like findRemote', () => {
+  const l = machineLabeler(['Laptop.local', 'SERVER'], { laptop: '💻', 'server.local': 'S' });
+  assert.equal(l('laptop'), '💻');
+  assert.equal(l('Laptop.local'), '💻');
+  assert.equal(l('server'), 'S');
+  assert.equal(l('SERVER'), 'S');
+  assert.equal(findRemote({ 'server.local': { sshHost: 'h', home: '/h' } }, 'SERVER')?.sshHost, 'h', 'the rule it follows');
+});
+
+test('machineLabeler: a clash widens to three characters, then to the full name', () => {
+  const l = machineLabeler(['alpha', 'almond', 'laptop'], undefined);
+  assert.equal(l('alpha'), 'alp');
+  assert.equal(l('almond'), 'alm');
+  assert.equal(l('laptop'), 'la', 'a machine with no clash keeps two characters');
+  const same = machineLabeler(['builda', 'buildb', 'zed'], undefined);
+  assert.equal(same('builda'), 'builda', 'the same three characters too: full names');
+  assert.equal(same('buildb'), 'buildb');
+  assert.equal(same('zed'), 'ze');
+  const alone = machineLabeler(['alpha', 'beta'], undefined);
+  assert.equal(alone('alpha'), 'al', 'no clash in this list: two characters');
+  const dup = machineLabeler(['laptop', 'Laptop.local', 'LAPTOP'], undefined);
+  assert.equal(dup('laptop'), 'la', 'one machine under several spellings is not a clash');
+});
+
+test('machineLabeler: overrides win, bad ones are ignored, nulls are skipped', () => {
+  const l = machineLabeler([null, 'laptop', 'lamp'], { laptop: ' 💻 ', lamp: '', x: 5 });
+  assert.equal(l('laptop'), '💻');
+  assert.equal(l('lamp'), 'la', 'an empty label is no override; the clash left with the override');
+  assert.equal(machineLabeler([], ['a'])('server'), 'se', 'an array is no map');
+  assert.equal(machineLabeler(['a'], 'text')('server'), 'se');
+  assert.equal(machineLabeler([], undefined)('server.local'), 'se', 'a machine outside the list: as if alone');
+});
+
+test('machine labels in the remote hint and the host toggle', () => {
+  const label = machineLabeler(['myDesk', 'myBook'], undefined);
+  const remote = { kind: 'remote' as const, cwdGone: false, folder: null, firstUser: null, dispatched: false };
+  assert.equal(sessionDescription(mk({ machine: 'myDesk' }), NOW, false, remote, 'myDesk', 'none', label), '5m ⇄ mD');
+  assert.equal(sessionDescription(mk({ machine: 'myDesk' }), NOW, false, undefined, null, 'none', label), '5m ⇄ mD', 'the v0.1 form');
+  const here = { ...remote, kind: 'here' as const };
+  assert.equal(sessionDescription(mk({ machine: 'myBook' }), NOW, true, here, 'myBook', 'none', label), '5m @mB');
+  assert.equal(openHint(remote, mk({ machine: 'myDesk' }), label), '⇄ mD');
+  assert.equal(openHint(remote, mk({ machine: 'myDesk' })), '⇄ myDesk', 'no labeler: the full name');
+  assert.deepEqual(tooltipFields(mk({ machine: 'myDesk' })).find((f) => f[0] === 'Machine'), ['Machine', 'myDesk'], 'the tooltip keeps the full name');
+});
+
+// ---- v0.8: a tool that is not installed -------------------------------------------------------
+
+test('missingProgram: ENOENT, or cmd.exe saying so on Windows, and nothing else', () => {
+  assert.equal(missingProgram({ code: 'ENOENT' }, '', false), true);
+  assert.equal(missingProgram({ code: 'ENOENT' }, '', true), true);
+  assert.equal(missingProgram({ code: 1 }, "'spacesheep' is not recognized as an internal or external command,\r\noperable program or batch file.", true), true);
+  assert.equal(missingProgram({ code: 1 }, "'SPACESHEEP' IS NOT RECOGNIZED AS AN INTERNAL OR EXTERNAL COMMAND", true), true, 'case ignored');
+  assert.equal(missingProgram({ code: 1 }, "'spacesheep' is not recognized as an internal or external command", false), false, 'that text means nothing off Windows');
+  assert.equal(missingProgram({ code: 1 }, 'not signed in', false), false, 'a failing CLI is installed');
+  assert.equal(missingProgram({ code: 'ETIMEDOUT' }, '', false), false);
+  assert.equal(missingProgram({}, '', false), false);
+  assert.equal(missingProgram(null, '', true), false);
+  assert.ok(new CliMissingError('x') instanceof Error, 'a missing CLI is still an error to whoever only reads the message');
+});
+
+test('the walkthrough is the one package.json contributes, with a step per tool', () => {
+  assert.deepEqual(walkthroughArgs('regatta'), { category: WALKTHROUGH, step: 'regatta' });
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8'));
+  const [wt] = pkg.contributes.walkthroughs;
+  assert.equal(`${pkg.publisher}.${pkg.name}#${wt.id}`, WALKTHROUGH);
+  assert.deepEqual(wt.steps.map((st: { id: string }) => st.id), ['spacesheep', 'regatta']);
+  for (const st of wt.steps) assert.ok(fs.existsSync(path.join(__dirname, '..', '..', st.media.markdown)), `${st.id}: its media file exists`);
+  // The sessions view is Sheepfold's only view, so it never hides: its container would vanish with
+  // it, and the CLI-missing welcome with it. Regatta's views live in Regatta's own container.
+  const sessions = pkg.contributes.views.sheepfold.find((v: { id: string }) => v.id === 'sheepfold.sessions');
+  assert.equal(sessions.when, undefined);
+  const cmds = pkg.contributes.commands.map((c: { command: string }) => c.command);
+  for (const id of ['sheepfold.addSpacesheep', 'sheepfold.addRegatta']) {
+    assert.ok(cmds.includes(id), `${id} is contributed`);
+    assert.ok(pkg.contributes.menus.commandPalette.some((m: { command: string }) => m.command === id), `${id} has a palette condition`);
+  }
+  // Add regatta… sits in the spacesheep view's overflow; Add spacesheep… is its welcome's button
+  // (the view that carried it in its title, the board, moved to the Regatta extension in 0.9.0).
+  const add = pkg.contributes.menus['view/title'].find((m: { command: string }) => m.command === 'sheepfold.addRegatta');
+  assert.ok(add && add.group !== 'navigation' && add.when.includes('view == sheepfold.sessions'), 'Add regatta… sits in the overflow');
+  assert.ok(pkg.contributes.viewsWelcome.some((w: { contents: string }) => w.contents.includes('command:sheepfold.addSpacesheep')), 'Add spacesheep… is a welcome button');
+});
+
+test('0.9.0: the regatta and Meetings views and their settings left for the Regatta extension', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8'));
+  assert.deepEqual(pkg.contributes.views.sheepfold.map((v: { id: string }) => v.id), ['sheepfold.sessions']);
+  const text = JSON.stringify(pkg.contributes);
+  for (const gone of ['sheepfold.board', 'sheepfold.meetings', 'sheepfold.helm', 'sheepfold.navigator', 'config.sheepfold.regatta', 'media/regatta.svg']) {
+    assert.ok(!text.includes(gone), `${gone} is gone`);
+  }
+  assert.deepEqual(Object.keys(pkg.contributes.configuration.properties).filter((k) => k.startsWith('sheepfold.regatta')), []);
+  assert.equal(pkg.extensionDependencies, undefined, 'Regatta is found at run time, never required');
 });
