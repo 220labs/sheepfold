@@ -439,6 +439,13 @@ test('Codex: the newest turn_context of its rollout, found by the session id aro
   assert.equal(efforts.effort('nope', at), null);
   assert.equal(efforts.effort('abc-123', 0), 'xhigh', 'a file found once is kept');
   assert.equal(new CodexEfforts(dir).effort('abc-123', 0), null, 'no start, nowhere to look');
+  let now = 0;
+  const late = new CodexEfforts(dir, 1000, () => now);
+  assert.equal(late.effort('later-1', at), null, 'not written yet');
+  fs.writeFileSync(path.join(day, 'rollout-2026-11-04T12-05-00-later-1.jsonl'), turn('medium') + '\n');
+  assert.equal(late.effort('later-1', at), null, 'a miss is not looked for again at once');
+  now = 1000;
+  assert.equal(late.effort('later-1', at), 'medium', 'but is once its wait is over');
   fs.rmSync(dir, { recursive: true });
 });
 

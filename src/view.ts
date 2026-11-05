@@ -61,14 +61,17 @@ export function buildNodes(groups: readonly Group[], o: BuildOptions): ViewNode[
     const kids = (childLayout(g, s.sessionId) as Array<LayoutItem & { kind: 'session' }>).map((k) => session(k.session, g));
     const open = searching || (g.children.get(s.sessionId) ?? []).some(isActive);
     const field = o.matched?.get(s.sessionId);
+    const parts = o.row(s, g, kids.length);
+    // A title the row replaced (boilerplate, shown as its worktree's name) is a field it does not show.
+    const titleShown = !s.title || parts.label.includes(s.title.trim());
     return {
-      ...o.row(s, g, kids.length),
+      ...parts,
       id: kids.length ? `session:${s.sessionId}:${open ? 'open' : 'shut'}` : `session:${s.sessionId}`,
       kind: 'session',
       children: kids,
       open,
       sessionId: s.sessionId,
-      ...(field && field !== 'Title' ? { matched: field } : {}),
+      ...(field && (field !== 'Title' || !titleShown) ? { matched: field } : {}),
     };
   };
 

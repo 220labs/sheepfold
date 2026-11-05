@@ -59,6 +59,11 @@ test('while searching everything found is open, and a row says which field found
   const [dispatched, parent] = nodes[0].children;
   assert.equal(dispatched.open, true);
   assert.equal(dispatched.children[0].matched, undefined, 'the title is on the row already');
+  const renamed = buildNodes(groupSessions([mk('e', { title: '# AGENTS.md instructions' })], opts), {
+    row: (s) => ({ ...row(s), label: 'retry-review' }),
+    matched: new Map([['e', 'Title']]),
+  });
+  assert.equal(renamed[0].children[0].matched, 'Title', 'a title the row replaced is a field it does not show');
   assert.equal(parent.open, true);
   assert.equal(parent.matched, 'Branch');
   assert.deepEqual(flat(nodes).filter((id) => id.startsWith('session')), ['session:c', 'session:a:open', 'session:b']);
