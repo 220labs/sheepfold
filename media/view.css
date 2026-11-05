@@ -136,7 +136,7 @@ body.vscode-dark .mark.light, body.vscode-high-contrast:not(.vscode-high-contras
   box-sizing: border-box;
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
-  overflow-y: auto;
+  overflow: hidden;
   padding: 6px 8px;
   border: 1px solid var(--vscode-editorHoverWidget-border);
   border-radius: 3px;
@@ -144,7 +144,8 @@ body.vscode-dark .mark.light, body.vscode-high-contrast:not(.vscode-high-contras
   background: var(--vscode-editorHoverWidget-background);
   box-shadow: 0 2px 8px var(--vscode-widget-shadow);
   line-height: 1.4;
-  user-select: text;
+  /* It covers about ten rows: the pointer goes through it to them. */
+  pointer-events: none;
 }
 .hover[hidden] { display: none; }
 .hover .title { margin-bottom: 4px; font-weight: 600; overflow-wrap: anywhere; }

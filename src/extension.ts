@@ -363,6 +363,7 @@ class SessionsProvider implements vscode.WebviewViewProvider {
       bad: this.query.kind === 'bad',
       line: resultLine(this.query, this.hits.size, this.sessions.length, this.more) ?? this.line,
       welcome,
+      hoverDelay: vscode.workspace.getConfiguration('workbench').get<number>('hover.delay'),
     });
   }
 

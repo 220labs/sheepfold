@@ -184,13 +184,13 @@
     }
   });
 
-  // The hover: on the whole row, above it where there is room, and it stays while the pointer is
-  // on it, so an id can be selected and copied.
-  const SHOW_MS = 350;
-  const HIDE_MS = 150;
+  // The hover: on the whole row, after VS Code's own `workbench.hover.delay`, sent with each state.
+  // A card is about ten rows tall and opens against its row, so it covers its neighbours: it takes
+  // no pointer (view.css), goes the moment the pointer leaves the row, and never follows it to the
+  // next one. A card that held the pointer blocked the rows under it (2026-11-04).
+  let showMs = 1500;
   let showing = null;
   let showTimer;
-  let hideTimer;
 
   function fillHover(h, matched) {
     hover.replaceChildren();
@@ -242,31 +242,20 @@
 
   list.addEventListener('mouseover', (e) => {
     const row = e.target.closest('.row');
-    clearTimeout(hideTimer);
     if (row && row === showing) return;
-    clearTimeout(showTimer);
+    hideHover();
     const n = row && row.node;
-    // Off the rows, or on one with nothing to say: the card goes.
-    if (!n || !n.hover) {
-      hideTimer = setTimeout(hideHover, HIDE_MS);
-      return;
-    }
-    // Between rows of an open hover there is no wait: the next one follows the pointer.
+    if (!n || !n.hover) return;
     showTimer = setTimeout(() => {
       if (!row.isConnected) return;
       showing = row;
       fillHover(row.node.hover, row.node.matched);
       placeHover(row);
-    }, showing ? 60 : SHOW_MS);
+    }, showMs);
   });
-  list.addEventListener('mouseleave', () => {
-    clearTimeout(showTimer);
-    hideTimer = setTimeout(hideHover, HIDE_MS);
-  });
-  hover.addEventListener('mouseenter', () => clearTimeout(hideTimer));
-  hover.addEventListener('mouseleave', () => {
-    hideTimer = setTimeout(hideHover, HIDE_MS);
-  });
+  list.addEventListener('mouseleave', hideHover);
+  // A click means the row was the point, not its details.
+  list.addEventListener('mousedown', hideHover);
   list.addEventListener('scroll', hideHover);
   window.addEventListener('blur', hideHover);
   window.addEventListener('keydown', (e) => {
@@ -281,6 +270,7 @@
       return;
     }
     if (m.type !== 'state') return;
+    if (typeof m.hoverDelay === 'number') showMs = m.hoverDelay;
     searching = m.searching;
     search.classList.toggle('bad', m.bad);
     line.textContent = m.line || '';

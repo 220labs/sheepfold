@@ -6,8 +6,9 @@
   across every field of a session, its id included. It reaches the capped, old and empty rows,
   and a row found by a field it does not show names that field. New command **Sheepfold: Search
   Sessions**.
-- **A hover on the whole row.** The card shows everything the CLI reports, the digest and any
-  field it adds later included, and stays while the pointer is on it so an id can be copied.
+- **A hover on the whole row.** After `workbench.hover.delay`, the card shows everything the CLI
+  reports, the digest and any field it adds later included. It closes on leaving the row or on a
+  click, never jumps to the next row, and takes no pointer, so the rows under it stay usable.
 - The spacesheep view is a webview now, under its old id, so layouts stay: a tree view can hold
   neither an input nor a hover past its label. The activity-bar badge moved to a hidden tree view,
   and still shows in a window that never opened the view.
