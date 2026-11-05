@@ -242,7 +242,11 @@ class SessionsProvider implements vscode.WebviewViewProvider {
       case 'open': {
         const s = this.sessionById(m.id);
         const c = s && this.classOf(s);
-        if (s && c) void openSession(s, c);
+        // A command surfaced its own failure; a message handler must, or it is an unhandled rejection.
+        if (s && c)
+          openSession(s, c).catch((e: unknown) =>
+            void vscode.window.showErrorMessage(`Sheepfold could not open the session: ${e instanceof Error ? e.message : String(e)}`),
+          );
         return;
       }
       case 'more':
@@ -306,7 +310,7 @@ class SessionsProvider implements vscode.WebviewViewProvider {
   }
 
   /** Regroup the rows already fetched (cap, toggle and search changes need no CLI run). */
-  rebuild(): void {
+  rebuild(post = true): void {
     const options = {
       now: this.now,
       expanded: this.expanded,
@@ -335,7 +339,7 @@ class SessionsProvider implements vscode.WebviewViewProvider {
         showAllInactive: true,
       });
     }
-    this.post();
+    if (post) this.post();
   }
 
   /** `searchFields`, and helm's note when there is one. */
@@ -349,7 +353,9 @@ class SessionsProvider implements vscode.WebviewViewProvider {
     const view = this.view;
     if (!view) return;
     const searching = isSearching(this.query);
-    const welcome = this.status === 'ok' || this.status === 'loading' ? null : welcomeFor(this.status);
+    // 'empty' counts the unfiltered list; a search reaches the rows it hides, so its hits still show.
+    const quiet = this.status === 'ok' || this.status === 'loading' || (searching && this.status === 'empty');
+    const welcome = quiet ? null : welcomeFor(this.status);
     const nodes: ViewNode[] = welcome
       ? []
       : buildNodes(searching ? this.found : this.groups, {
@@ -361,7 +367,8 @@ class SessionsProvider implements vscode.WebviewViewProvider {
       nodes,
       searching,
       bad: this.query.kind === 'bad',
-      line: resultLine(this.query, this.hits.size, this.sessions.length, this.more) ?? this.line,
+      // An error's text wins over the count: its welcome says the reason is shown above.
+      line: (this.status === 'error' ? undefined : resultLine(this.query, this.hits.size, this.sessions.length, this.more)) ?? this.line,
       welcome,
       hoverDelay: vscode.workspace.getConfiguration('workbench').get<number>('hover.delay'),
     });
@@ -415,7 +422,8 @@ class SessionsProvider implements vscode.WebviewViewProvider {
       this.missing = e instanceof CliMissingError;
     }
     this.loaded = true;
-    this.rebuild();
+    // Not posted here: the caller sets the line from this run first, then posts once.
+    this.rebuild(false);
   }
 
   sessionById(id: string): Session | undefined {
@@ -886,6 +894,8 @@ type Choice = vscode.QuickPickItem & { action: 'window' | 'spacesheep' };
 async function openInNewWindow(s: Session, c: Classification): Promise<void> {
   if (!resumeEnabled()) return;
   if (c.kind === 'remote') {
+    // Claude Code over SSH would open a Codex or Antigravity id blank, as openSession says.
+    if (!offersSshResume(c) || !claudeCanOpen(s)) return showOnSpacesheep(s);
     const host = remoteFor(s);
     if (!host) {
       void vscode.window.showInformationMessage(
