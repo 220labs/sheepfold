@@ -1,7 +1,7 @@
 // Pure logic for Sheepfold: parsing the CLI's output, grouping, sorting, local/remote and URL
 // building. Never imports `vscode`, so `node --test` covers it without an editor.
 
-import { effortGlyph, hasClaudeTier, modelName } from './marks';
+import { effortGlyph, effortInModel, modelName } from './marks';
 
 export type State = 'needs_you' | 'working' | 'idle' | 'done';
 
@@ -26,6 +26,10 @@ export interface Session {
   turns: number | null;
   /** The session that started this one, as the CLI reports it (sessionpipe's `parent_id`). */
   parentId: string | null;
+  /** When it started, Unix ms; 0 when the CLI does not say. */
+  startedAt: number;
+  /** Every other field the CLI sent, as label and value: what the hover shows and search reads. */
+  meta: ReadonlyArray<readonly [string, string]>;
 }
 
 /** A cap-able list: the active rows, the inactive rows that are shown, and the "N more…" row. */
@@ -106,15 +110,74 @@ export function normalizeState(v: unknown): State {
   return typeof v === 'string' && (STATE_ORDER as readonly string[]).includes(v) ? (v as State) : 'idle';
 }
 
+/** The record's fields `Session` holds by name; `metaFields` takes everything else. */
+const NAMED_FIELDS: ReadonlySet<string> = new Set([
+  'source', 'session_id', 'machine', 'cwd', 'repo', 'branch', 'model', 'effort', 'title', 'first_ask',
+  'url', 'state', 'last_at', 'last_tool', 'stale', 'turns', 'parent_id', 'started_at', 'digest',
+]);
+
+/** Digest fields that repeat a row's own or are only bookkeeping. */
+const DIGEST_SKIP: ReadonlySet<string> = new Set(['emoji', 'at', 'model', 'turns', 'transcript_hash']);
+
+const FIELD_WORDS: Record<string, string> = { prs: 'PRs', ssh: 'SSH', id: 'ID' };
+
+/** `agent_version` → `Agent version`. */
+function fieldLabel(key: string): string {
+  const words = key.split('_').filter(Boolean).map((w) => FIELD_WORDS[w] ?? w);
+  const text = words.join(' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** A field's value as text: a string, a number, a list of those, `yes` for true; else null. */
+function fieldText(v: unknown): string | null {
+  if (typeof v === 'string') return v.trim() === '' ? null : v;
+  if (typeof v === 'number') return Number.isFinite(v) && v !== 0 ? String(v) : null;
+  if (v === true) return 'yes';
+  if (Array.isArray(v)) {
+    const parts = v.map(fieldText).filter((p): p is string => p !== null);
+    return parts.length ? parts.join(', ') : null;
+  }
+  return null;
+}
+
+/**
+ * Every field of a record that `Session` does not name, so a field the CLI adds tomorrow is
+ * searched and shown without a change here. A `*_at` is a clock reading, kept out; the digest is
+ * JSON in a string, opened up.
+ */
+function metaFields(r: Record<string, unknown>): Array<readonly [string, string]> {
+  const out: Array<readonly [string, string]> = [];
+  if (typeof r.digest === 'string') {
+    let digest: unknown = null;
+    try {
+      digest = JSON.parse(r.digest);
+    } catch {
+      out.push(['Digest', r.digest]); // not JSON: still text worth finding
+    }
+    if (digest && typeof digest === 'object') {
+      for (const [k, v] of Object.entries(digest as Record<string, unknown>)) {
+        const text = DIGEST_SKIP.has(k) ? null : fieldText(v);
+        if (text !== null) out.push([fieldLabel(k), text]);
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(r)) {
+    if (NAMED_FIELDS.has(k) || k.endsWith('_at')) continue;
+    const text = fieldText(v);
+    if (text !== null) out.push([fieldLabel(k), text]);
+  }
+  return out;
+}
+
 /** Parse `spacesheep sessions list` output. Throws a short Error on bad JSON or shape. */
-export function parseSessions(text: string): { sessions: Session[]; now: number | null } {
+export function parseSessions(text: string): { sessions: Session[]; now: number | null; more: boolean } {
   let data: unknown;
   try {
     data = JSON.parse(text);
   } catch {
     throw new Error('the spacesheep CLI did not return JSON');
   }
-  const root = data as { sessions?: unknown; now?: unknown } | null;
+  const root = data as { sessions?: unknown; now?: unknown; next_offset?: unknown } | null;
   if (!root || typeof root !== 'object' || !Array.isArray(root.sessions)) {
     throw new Error('the spacesheep CLI output has no "sessions" list');
   }
@@ -132,7 +195,7 @@ export function parseSessions(text: string): { sessions: Session[]; now: number 
       repo: str(r.repo),
       branch: str(r.branch),
       model: str(r.model),
-      effort: str(r.effort),
+      effort: str(r.effort) ?? effortInModel(str(r.model)),
       title: str(r.title),
       firstAsk: str(r.first_ask),
       url: str(r.url),
@@ -142,10 +205,12 @@ export function parseSessions(text: string): { sessions: Session[]; now: number 
       stale: r.stale === true,
       turns: typeof r.turns === 'number' && Number.isFinite(r.turns) ? r.turns : null,
       parentId: str(r.parent_id),
+      startedAt: typeof r.started_at === 'number' && Number.isFinite(r.started_at) ? r.started_at : 0,
+      meta: metaFields(r),
     });
   }
   const now = typeof root.now === 'number' && Number.isFinite(root.now) ? root.now : null;
-  return { sessions, now };
+  return { sessions, now, more: typeof root.next_offset === 'number' };
 }
 
 function lastSegment(path: string): string {
@@ -696,26 +761,42 @@ export function firstLine(text: string): string {
   return '';
 }
 
-/** Markdown-safe text for a tooltip value. */
-export function escapeMarkdown(text: string): string {
-  return text.replace(/[\\`*_{}\[\]()#+\-.!|<>~]/g, '\\$&');
-}
-
-/** The tooltip as label/value pairs; the extension renders them as Markdown. */
-export function tooltipFields(s: Session, fallbackMachine?: string | null): Array<[string, string]> {
-  const fields: Array<[string, string | null]> = [
+/**
+ * The hover as label/value pairs, and what search reads: one list, so a row found by a word always
+ * shows that word in its hover. `now` adds when it started.
+ */
+export function tooltipFields(s: Session, fallbackMachine?: string | null, now?: number): Array<[string, string]> {
+  const fields: Array<readonly [string, string | null]> = [
     ['State', s.stale ? `${STATE_LABEL[s.state]} (stale)` : STATE_LABEL[s.state]],
-    ['Machine', s.machine ?? fallbackMachine ?? null],
-    ['Folder', s.cwd],
-    ['Branch', s.branch],
     ['Model', modelField(s.model)],
     ['Effort', s.effort],
+    ['Machine', s.machine ?? fallbackMachine ?? null],
+    ['Folder', s.cwd],
+    ['Repo', s.repo],
+    ['Branch', s.branch],
+    ['Source', s.source],
+    ['Started', now !== undefined && s.startedAt > 0 ? relativeTime(s.startedAt, now) : null],
+    ['Turns', s.turns ? String(s.turns) : null],
     ['Last tool', s.lastTool],
+    ['Title', s.title],
+    ['First ask', s.firstAsk],
+    ['Session', s.sessionId],
+    ['Parent', s.parentId],
+    ['URL', s.url],
+    ...s.meta,
   ];
-  return fields.filter((f): f is [string, string] => f[1] !== null);
+  return fields.filter((f) => f[1] !== null).map(([label, value]) => [label, value as string]);
 }
 
-/** The tooltip's model: `Opus 5.5 (claude-opus-5-5)`, or the id alone when it reads as is. */
+/**
+ * What a query is matched against: the row's label, its hover, and the model's raw id on its own,
+ * so `/^gemini-4/` can anchor on it (the hover's line is `Gemini 4 Argon (gemini-…)`).
+ */
+export function searchFields(s: Session, label: string, fallbackMachine?: string | null, now?: number): Array<readonly [string, string]> {
+  return [['Title', label], ...tooltipFields(s, fallbackMachine, now), ...(s.model ? ([['Model', s.model]] as const) : [])];
+}
+
+/** The hover's model: `Opus 5.5 (claude-opus-5-5)`, or the id alone when it reads as is. */
 function modelField(model: string | null): string | null {
   const name = modelName(model);
   return name && name !== model ? `${name} (${model})` : model;
@@ -737,8 +818,8 @@ export function resolveModelStyle(modelStyle: { explicit: unknown; effective: un
 /**
  * `3m`, then the openability hint: `3m ↗ app`, `3m ⇄ mD`, `3m no transcript`.
  * Without a classification, only a remote machine is hinted (the v0.1 form). With a `style`, the
- * model leads: `🟡 3m ↗ app` (shape: tier, colour: effort) or `Opus 5.5 · 3m ↗ app` (the mark says
- * the family; the name says the tier). `label` shortens a machine's name (see `machineLabeler`).
+ * model leads: `🟡 3m ↗ app` (shape: price tier, colour: effort) or `Opus 5.5 · 3m ↗ app` (the mark
+ * says the family; the name says the tier). `label` shortens a machine's name (see `machineLabeler`).
  */
 export function sessionDescription(
   s: Session,
@@ -751,9 +832,9 @@ export function sessionDescription(
 ): string {
   const t = relativeTime(s.lastAt, now);
   const hint = c ? openHint(c, s, label) : !local && s.machine ? `⇄ ${label(s.machine)}` : '';
-  // In glyph style a model without a Claude tier keeps its name: its shape would say nothing.
-  const glyph = style === 'glyph' && hasClaudeTier(s.model);
-  const lead = glyph ? effortGlyph(s.model, s.effort) : style === true || style === 'name' || style === 'glyph' ? modelName(s.model) : null;
+  // Every model gets the glyph: a name on the row is too long, and the hover gives it.
+  const glyph = style === 'glyph';
+  const lead = glyph ? effortGlyph(s.model, s.effort) : style === true || style === 'name' ? modelName(s.model) : null;
   const parts = [lead ? (glyph ? `${lead} ${t}` : `${lead} · ${t}`) : t];
   if (hint) parts.push(hint);
   // A remote row's hint already names its machine; `host` is the toggle's name for the others.

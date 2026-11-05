@@ -153,6 +153,18 @@ export function scanTranscript(file: string): TranscriptInfo {
   return { found: true, hasUser, firstUser, entrypoint };
 }
 
+/** A Claude Code line's effort: `{ "type": "assistant", "effort": "high", … }`. */
+function claudeTurnEffort(line: unknown): string | null {
+  const o = line as { type?: unknown; effort?: unknown } | null;
+  return o && typeof o === 'object' && o.type === 'assistant' && typeof o.effort === 'string' ? o.effort : null;
+}
+
+/** A Codex rollout line's effort: `{ "type": "turn_context", "payload": { "effort": "high" } }`. */
+export function codexTurnEffort(line: unknown): string | null {
+  const o = line as { type?: unknown; payload?: { effort?: unknown } | null } | null;
+  return o && typeof o === 'object' && o.type === 'turn_context' && typeof o.payload?.effort === 'string' ? o.payload.effort : null;
+}
+
 /** How much of a transcript's end is read first for its effort. */
 export const TAIL_LIMIT = 64 * 1024;
 /**
@@ -169,7 +181,7 @@ export const TAIL_MAX = 1024 * 1024;
  * inside a line can hold an `effort` key of its own. Null: no readable file, or no assistant
  * line with one in the last TAIL_MAX bytes.
  */
-export function tailEffort(file: string): string | null {
+export function tailEffort(file: string, read: (line: unknown) => string | null = claudeTurnEffort): string | null {
   let fd: number;
   try {
     fd = fs.openSync(file, 'r');
@@ -200,8 +212,8 @@ export function tailEffort(file: string): string | null {
         } catch {
           continue;
         }
-        const o = obj as { type?: unknown; effort?: unknown } | null;
-        if (o && typeof o === 'object' && o.type === 'assistant' && typeof o.effort === 'string') return o.effort;
+        const effort = read(obj);
+        if (effort) return effort;
       }
       if (start === 0 || limit >= TAIL_MAX) return null;
     }
@@ -209,6 +221,74 @@ export function tailEffort(file: string): string | null {
     return null;
   } finally {
     fs.closeSync(fd);
+  }
+}
+
+/** Where Codex keeps its rollouts: `sessions` in `$CODEX_HOME`, else in `.codex` in the home folder. */
+export function codexSessionsDir(env: NodeJS.ProcessEnv, home: string): string {
+  return path.join(env.CODEX_HOME || path.join(home, '.codex'), 'sessions');
+}
+
+/** `<root>/YYYY/MM/DD` for each day a rollout started around `at` could be filed under. */
+function rolloutDays(root: string, at: number): string[] {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  // Codex files by the local date of the machine that ran it; a day either side covers a clock
+  // this process reads in another zone.
+  return [0, -1, 1].map((d) => {
+    const t = new Date(at + d * 86_400_000);
+    return path.join(root, String(t.getFullYear()), pad(t.getMonth() + 1), pad(t.getDate()));
+  });
+}
+
+/**
+ * Efforts of Codex sessions on this machine, from the rollout each one writes
+ * (`rollout-<time>-<session id>.jsonl`). A session's file is looked for in the days around its
+ * start and kept once found; its tail is read again only when its size changed, as `effort` does
+ * for Claude Code's.
+ */
+export class CodexEfforts {
+  private files = new Map<string, string>();
+  private efforts = new Map<string, { size: number; effort: string | null }>();
+
+  constructor(private readonly root: string) {}
+
+  private locate(sessionId: string, startedAt: number): string | null {
+    const known = this.files.get(sessionId);
+    if (known) return known;
+    if (startedAt <= 0) return null;
+    const suffix = `-${sessionId}.jsonl`;
+    for (const day of rolloutDays(this.root, startedAt)) {
+      let names: string[];
+      try {
+        names = fs.readdirSync(day);
+      } catch {
+        continue;
+      }
+      const name = names.find((n) => n.endsWith(suffix));
+      if (name) {
+        const file = path.join(day, name);
+        this.files.set(sessionId, file);
+        return file;
+      }
+    }
+    return null;
+  }
+
+  effort(sessionId: string, startedAt: number): string | null {
+    const file = this.locate(sessionId, startedAt);
+    if (!file) return null;
+    let size: number;
+    try {
+      size = fs.statSync(file).size;
+    } catch {
+      this.files.delete(sessionId);
+      return null;
+    }
+    const prev = this.efforts.get(file);
+    if (prev && prev.size === size) return prev.effort;
+    const effort = tailEffort(file, codexTurnEffort) ?? prev?.effort ?? null;
+    this.efforts.set(file, { size, effort });
+    return effort;
   }
 }
 

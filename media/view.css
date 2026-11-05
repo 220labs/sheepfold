@@ -1,0 +1,133 @@
+/* The spacesheep view. Every colour is the theme's: VS Code sets these variables on the page. */
+html, body { height: 100%; }
+body {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+  line-height: 22px;
+  user-select: none;
+}
+
+.bar { padding: 4px 12px 6px 20px; flex: none; }
+.search {
+  box-sizing: border-box;
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+  outline: none;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  font: inherit;
+  user-select: text;
+}
+.search::placeholder { color: var(--vscode-input-placeholderForeground); }
+.search:focus { border-color: var(--vscode-focusBorder); }
+.search.bad { border-color: var(--vscode-inputValidation-errorBorder); }
+
+.line {
+  flex: none;
+  padding: 0 12px 4px 20px;
+  color: var(--vscode-descriptionForeground);
+  line-height: 18px;
+}
+.line:empty { display: none; }
+
+.list { flex: 1; min-height: 0; overflow-y: auto; outline: none; }
+
+.row {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  padding-left: calc(8px + var(--depth, 0) * 12px);
+  padding-right: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+}
+.row:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-list-hoverForeground); }
+.row:focus {
+  background: var(--vscode-list-focusBackground, var(--vscode-list-hoverBackground));
+  outline: 1px solid var(--vscode-list-focusOutline, transparent);
+  outline-offset: -1px;
+}
+
+.twistie { flex: none; width: 16px; height: 22px; position: relative; }
+.twistie.can::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 8px;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  opacity: .8;
+}
+.twistie.open::before { transform: translate(0, -1px) rotate(45deg); }
+
+.mark { flex: none; width: 16px; height: 16px; margin-right: 6px; }
+.glyph { flex: none; width: 16px; margin-right: 6px; text-align: center; opacity: .8; }
+body.vscode-light .mark.dark, body.vscode-high-contrast-light .mark.dark,
+body.vscode-dark .mark.light, body.vscode-high-contrast:not(.vscode-high-contrast-light) .mark.light { display: none; }
+
+.label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.desc {
+  flex: 0 10000 auto;
+  min-width: 0;
+  margin-left: .5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--vscode-descriptionForeground);
+  font-size: .9em;
+}
+.found { flex: none; margin-left: auto; padding-left: .5em; color: var(--vscode-descriptionForeground); font-size: .85em; }
+
+.welcome { padding: 8px 20px; line-height: 1.4; }
+.welcome p { margin: 0 0 10px; }
+.welcome button {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 300px;
+  margin: 0 auto 8px;
+  padding: 4px;
+  border: 1px solid var(--vscode-button-border, transparent);
+  border-radius: 2px;
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  font: inherit;
+  cursor: pointer;
+}
+.welcome button:hover { background: var(--vscode-button-hoverBackground); }
+
+.hover {
+  position: fixed;
+  z-index: 10;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--vscode-editorHoverWidget-border);
+  border-radius: 3px;
+  color: var(--vscode-editorHoverWidget-foreground);
+  background: var(--vscode-editorHoverWidget-background);
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+  line-height: 1.4;
+  user-select: text;
+}
+.hover[hidden] { display: none; }
+.hover .title { margin-bottom: 4px; font-weight: 600; overflow-wrap: anywhere; }
+.hover dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; margin: 0; }
+.hover dt { color: var(--vscode-descriptionForeground); white-space: nowrap; }
+.hover dd { margin: 0; overflow-wrap: anywhere; }
+.hover dt.hit, .hover dd.hit { color: var(--vscode-editorHoverWidget-foreground); font-weight: 600; }
+.hover .note { margin-top: 4px; }

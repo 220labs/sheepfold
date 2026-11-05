@@ -22,6 +22,8 @@ import {
   tailEffort,
   writePending,
   writePendingOverSsh,
+  CodexEfforts,
+  codexSessionsDir,
 } from '../local';
 import { decidePending } from '../model';
 
@@ -420,4 +422,27 @@ test('TranscriptIndex.effort re-reads only when the size changed', () => {
   idx.reset();
   assert.equal(idx.effort('sess1', '/work/app'), 'max');
   assert.equal(idx.stats.tails, 3, 'a file not looked up between two resets is forgotten');
+});
+
+test('Codex: the newest turn_context of its rollout, found by the session id around its start', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sheepfold-codex-'));
+  const at = new Date(2026, 10, 4, 12).getTime();
+  const day = path.join(dir, '2026', '11', '04');
+  fs.mkdirSync(day, { recursive: true });
+  const file = path.join(day, 'rollout-2026-11-04T12-00-00-abc-123.jsonl');
+  const turn = (effort: string) => JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6-astra', effort } });
+  fs.writeFileSync(file, [turn('low'), turn('high'), JSON.stringify({ type: 'event_msg', payload: { effort: 'max' } })].join('\n') + '\n');
+  const efforts = new CodexEfforts(dir);
+  assert.equal(efforts.effort('abc-123', at), 'high');
+  fs.appendFileSync(file, turn('xhigh') + '\n');
+  assert.equal(efforts.effort('abc-123', at), 'xhigh', 'a grown file is read again');
+  assert.equal(efforts.effort('nope', at), null);
+  assert.equal(efforts.effort('abc-123', 0), 'xhigh', 'a file found once is kept');
+  assert.equal(new CodexEfforts(dir).effort('abc-123', 0), null, 'no start, nowhere to look');
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('codexSessionsDir: CODEX_HOME, else .codex in the home folder', () => {
+  assert.equal(codexSessionsDir({ CODEX_HOME: '/x' }, '/h'), path.join('/x', 'sessions'));
+  assert.equal(codexSessionsDir({}, '/h'), path.join('/h', '.codex', 'sessions'));
 });

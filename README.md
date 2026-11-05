@@ -45,13 +45,19 @@ Each row's icon is the mark of the model the session runs, drawn by its state:
 | --- | --- |
 | working | in colour, turning |
 | needs you | in colour, still, with a warning dot |
-| idle (or stale) | in the theme's ink |
-| done | outlined, faded |
+| idle (or stale) | in colour, dimmed |
+| done | in colour, fainter still |
 
-Claude and Gemini sessions wear their marks; GPT and Codex sessions a green hexagon (no OpenAI
-mark is drawn); any other model a ring. The row starts with one emoji that tells the tier and the
-effort apart (`🟡 3m`): its **shape** is the model's tier (Opus a circle, Sonnet and Haiku a
-square, Fable a heart; any other model a circle) and its **colour** the session's effort:
+Claude, GPT and Gemini sessions wear their makers' marks, in their colour in every state; any
+other model a chip. The row starts with one emoji that tells the tier and the effort apart
+(`🟡 3m`), for every model. Its **shape** is the model's tier by list price per million output
+tokens, the one scale all three vendors share, and its **colour** the session's effort:
+
+| Shape | List price | Today |
+| --- | --- | --- |
+| Heart | $40 and up | Fable, GPT Astra |
+| Circle | $20 to $39 | Opus, Gemini Argon; a model the table does not know |
+| Square | under $20 | Sonnet, Haiku, GPT Sol, Terra and Luna, Gemini Flash and Pro |
 
 | Effort | Circle | Square | Heart |
 | --- | --- | --- | --- |
@@ -62,11 +68,26 @@ square, Fable a heart; any other model a circle) and its **colour** the session'
 | max | 🔴 | 🟥 | ❤️ |
 | unknown | ⚪ | ⬜ | 🤍 |
 
-Effort is read from the end of the session's Claude Code transcript on this machine (the newest
-turn's), so a session on another machine, or one with no transcript here, is white. A row with
-no model has no glyph, and a model that is not Claude's (Codex, Gemini) shows its name instead; the tooltip gives the model and the effort. `sheepfold.modelStyle`
-chooses `glyph` (the default), `name` (`Opus 5.5 · 3m`) or `none`. The marks are
-Simple Icons' (CC0 data) and remain their owners' trademarks; they only name the model.
+Effort comes from the spacesheep CLI if it says, from the model's id (Antigravity reports
+`gemini-4-argon-medium`), else from the end of the session's Claude Code transcript or Codex
+rollout on this machine, so most sessions on another machine are white. A row with no model has
+no glyph; the hover gives the model and the effort. `sheepfold.modelStyle` chooses `glyph` (the
+default), `name` (`Opus 5.5 · 3m`) or `none`. The Claude and Gemini marks are Simple Icons' (CC0
+data), the OpenAI one lobehub's (MIT); all remain their owners' trademarks and only name the model.
+
+### Search
+
+The bar on top filters the list as you type. Words match in any order and any case, each in any
+field of a session: its title, id, branch, folder, repo, model, machine, state, first ask, digest
+and anything else the CLI sends. Wrap a regular expression in slashes for a pattern
+(`/^gemini-4/`, `/fix-\d+/`); it ignores case unless you give it flags. A search reaches every
+session fetched, the capped, old and empty ones too, and a row found by a field it does not show
+names that field at its right. Enter opens the first row found, Escape clears the bar, the down
+arrow walks the rows, and ⌘F (Ctrl+F) or **Sheepfold: Search Sessions** comes back to the bar. The
+search covers the newest 100 sessions, and says so when more exist.
+
+Hover anywhere on a row for everything known about the session; the card stays while the pointer
+is on it, so an id can be selected and copied.
 
 The view's description is this machine's name as the spacesheep CLI reports it (the name given
 to `spacesheep connect` or `--machine`, else the host name without `.local`, `.lan` or `.home`);
@@ -244,7 +265,7 @@ Local rows say `no transcript`, since no transcript exists for them.
 | `sheepfold.claudeConfigDir` | empty | Claude Code's config directory (where transcripts live). Empty: the `CLAUDE_CONFIG_DIR` entry of the Claude Code setting `claudeCode.environmentVariables`, else the environment variable, else `~/.claude`. |
 | `sheepfold.resume` | `false` | Offer to resume sessions from other folders (new window) or machines (Remote-SSH). Off: clicks only navigate. |
 | `sheepfold.nudges` | `true` | Status-bar nudge for 15 seconds when a session starts needing you or finishes. |
-| `sheepfold.modelStyle` | `glyph` | How a row says its model: `glyph` (one emoji, `🟡 3m`), `name` (`Opus 5.5 · 3m`) or `none`. The icon is the model's mark either way. |
+| `sheepfold.modelStyle` | `glyph` | How a row says its model: `glyph` (one emoji, `🟡 3m`, for every model), `name` (`Opus 5.5 · 3m`) or `none`. The icon is the model's mark either way. |
 | `sheepfold.showModel` | `true` | Deprecated: use `sheepfold.modelStyle`. `false` still means `none` while that is unset. |
 | `sheepfold.machineLabels` | `{}` | A short label per machine for rows: `{ "server": "🖥️" }`. Without one, two characters of its name (`myDesk` is `mD`). |
 | `sheepfold.remotes` | `{}` | Machines reachable over SSH: `{ "<machine>": { "sshHost": "...", "home": "..." } }`. |
@@ -261,7 +282,7 @@ code --install-extension sheepfold-*.vsix
 
 ## Not in this version
 
-Paging past the newest 100 sessions, filtering by source or machine.
+Paging past the newest 100 sessions, in the list or in a search.
 
 ## License
 

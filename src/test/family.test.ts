@@ -43,6 +43,8 @@ function mk(id: string, over: Partial<Session> = {}): Session {
     stale: false,
     turns: 3,
     parentId: null,
+    startedAt: 0,
+    meta: [],
     ...over,
   };
 }

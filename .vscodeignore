@@ -4,6 +4,8 @@
 !out/local.js
 !out/marks.js
 !out/regattaLink.js
+!out/search.js
+!out/view.js
 !media/marks/*/*.svg
 !package.json
 !README.md
@@ -11,6 +13,8 @@
 !CHANGELOG.md
 !media/sheepfold.svg
 !media/spacesheep.svg
+!media/view.css
+!media/view.js
 !media/walkthrough/*.md
 !media/icon.svg
 !build/icon.png
