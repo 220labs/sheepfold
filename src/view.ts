@@ -1,0 +1,137 @@
+// What the spacesheep view shows, as plain data: the extension builds it, `media/view.js` draws
+// it. Never imports `vscode`, so the tree's shape is tested without an editor.
+//
+// The view is a webview rather than a TreeView for two things a tree cannot do (measured on VS
+// Code 1.142, 2026-11-04): hold an input above its rows (a separate view above it takes 148 px,
+// since a pane's body is at least 120), and show a hover across the whole row (a tree's hover
+// stops at the label: the indent, the twistie and the row's end show none).
+
+import { childLayout, dispatchedLayout, Group, groupLayout, isActive, LayoutItem, moreLabel, Session } from './model';
+
+export interface ViewHover {
+  title: string;
+  fields: ReadonlyArray<readonly [string, string]>;
+  /** Sentences under the fields: a note from helm, what a click does. */
+  lines: string[];
+}
+
+export interface ViewIcon {
+  light: string;
+  dark: string;
+}
+
+/** One row and what hangs under it. */
+export interface ViewNode {
+  /** Stable across refreshes; a row with children carries its wanted state, as the tree's ids did. */
+  id: string;
+  kind: 'group' | 'session' | 'dispatched' | 'more';
+  label: string;
+  description: string;
+  icon: ViewIcon | null;
+  hover: ViewHover | null;
+  children: ViewNode[];
+  /** Whether it starts open; the webview remembers what the user changed, by `id`. */
+  open: boolean;
+  /** A session's id, for opening it. */
+  sessionId?: string;
+  /** A "more" row's scope, for lifting its cap. */
+  scope?: string;
+  /** `data-vscode-context` for the row's right-click menu. */
+  context?: Record<string, string | boolean>;
+  /** Which field a search found this row by; absent when the label says it. */
+  matched?: string;
+}
+
+/** What the extension knows about one session row. */
+export type RowParts = Pick<ViewNode, 'label' | 'description' | 'icon' | 'hover' | 'context'>;
+
+export interface BuildOptions {
+  row: (s: Session, g: Group, children: number) => RowParts;
+  /** While searching: session id → the field that matched. Everything found is shown open. */
+  matched?: ReadonlyMap<string, string>;
+}
+
+export function buildNodes(groups: readonly Group[], o: BuildOptions): ViewNode[] {
+  const searching = o.matched !== undefined;
+
+  const session = (s: Session, g: Group): ViewNode => {
+    const kids = (childLayout(g, s.sessionId) as Array<LayoutItem & { kind: 'session' }>).map((k) => session(k.session, g));
+    const open = searching || (g.children.get(s.sessionId) ?? []).some(isActive);
+    const field = o.matched?.get(s.sessionId);
+    return {
+      ...o.row(s, g, kids.length),
+      id: kids.length ? `session:${s.sessionId}:${open ? 'open' : 'shut'}` : `session:${s.sessionId}`,
+      kind: 'session',
+      children: kids,
+      open,
+      sessionId: s.sessionId,
+      ...(field && field !== 'Title' ? { matched: field } : {}),
+    };
+  };
+
+  const items = (layout: LayoutItem[], g: Group): ViewNode[] =>
+    layout.map((item): ViewNode => {
+      if (item.kind === 'session') return session(item.session, g);
+      if (item.kind === 'more') {
+        return { ...bare(`more:${item.scope}`, 'more', moreLabel(item.more)), scope: item.scope };
+      }
+      const open = searching || item.expanded;
+      return {
+        ...bare(`dispatched:${g.key}:${open ? 'open' : 'shut'}`, 'dispatched', `dispatched (${item.count})`),
+        open,
+        hover: { title: 'Non-interactive sessions', fields: [], lines: ['Started by another tool rather than typed into.'] },
+        children: items(dispatchedLayout(g), g),
+      };
+    });
+
+  return groups.map((g): ViewNode => ({
+    ...bare(`group:${g.key}`, 'group', g.key),
+    description: g.description,
+    open: searching || !g.collapsed,
+    children: items(groupLayout(g), g),
+  }));
+}
+
+function bare(id: string, kind: ViewNode['kind'], label: string): ViewNode {
+  return { id, kind, label, description: '', icon: null, hover: null, children: [], open: false };
+}
+
+export type WelcomeAction = 'addSpacesheep' | 'addRegatta' | 'openCliSetting' | 'openSettings' | 'refresh';
+
+export interface Welcome {
+  text: string[];
+  actions: ReadonlyArray<{ label: string; action: WelcomeAction }>;
+}
+
+/** What the view says instead of rows. Null when there are rows to show (or none yet). */
+export function welcomeFor(status: 'loading' | 'missing' | 'error' | 'empty' | 'ok'): Welcome | null {
+  switch (status) {
+    case 'missing':
+      return {
+        text: [
+          "Sheepfold shows your coding-agent sessions from spacesheep; the Regatta extension adds helm's board beside them. The spacesheep CLI was not found on this machine.",
+          "Installed already? VS Code may not see your shell's PATH: set sheepfold.cli to its full path.",
+        ],
+        actions: [
+          { label: 'Get spacesheep', action: 'addSpacesheep' },
+          { label: 'Get Regatta', action: 'addRegatta' },
+          { label: 'Open setting', action: 'openCliSetting' },
+        ],
+      };
+    case 'empty':
+      return {
+        text: ['The fold is empty: no recent sessions. They wander in once the spacesheep CLI is signed in with session reporting on.'],
+        actions: [{ label: 'Refresh', action: 'refresh' }],
+      };
+    case 'error':
+      return {
+        text: ['Could not count the sheep: the spacesheep CLI failed. The reason is shown above.'],
+        actions: [
+          { label: 'Refresh', action: 'refresh' },
+          { label: 'Open settings', action: 'openSettings' },
+        ],
+      };
+    default:
+      return null;
+  }
+}

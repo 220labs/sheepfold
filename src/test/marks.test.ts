@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { FAMILIES, LOOKS, THEMES, allMarks, effortGlyph, markFile, markSvg, markTitle, modelFamily, modelName } from '../marks';
+import { CIRCLE_FROM, FAMILIES, HEART_FROM, LOOKS, THEMES, allMarks, effortGlyph, effortInModel, glyphShape, listPrice, markFile, markSvg, markTitle, modelFamily, modelName } from '../marks';
 import { parseSessions, resolveModelStyle, sessionDescription, tooltipFields, Session } from '../model';
 
 test('modelFamily: by model id, then by source', () => {
@@ -16,7 +16,9 @@ test('modelFamily: by model id, then by source', () => {
   assert.equal(modelFamily('qwen3-coder', 'codex'), 'other');
   assert.equal(modelFamily(null, 'claude-code'), 'claude');
   assert.equal(modelFamily(null, 'codex'), 'gpt');
-  assert.equal(modelFamily(null, 'antigravity'), 'other');
+  assert.equal(modelFamily(null, 'antigravity'), 'gemini', 'Antigravity runs Gemini unless a model says otherwise');
+  assert.equal(modelFamily('gpt-6-astra', 'codex'), 'gpt');
+  assert.equal(modelFamily('gemini-4-argon-medium', 'antigravity'), 'gemini');
   assert.equal(modelFamily(null, null), 'other');
 });
 
@@ -29,6 +31,10 @@ test('modelName reads ids as people say them', () => {
   assert.equal(modelName('claude-opus-4'), 'Opus 4');
   assert.equal(modelName('gemini-2.5-pro'), 'Gemini 2.5 Pro');
   assert.equal(modelName('gpt-5-codex'), 'GPT-5 Codex');
+  assert.equal(modelName('gpt-6-astra'), 'GPT-6 Astra');
+  assert.equal(modelName('gpt-6.1-sol'), 'GPT-6.1 Sol');
+  assert.equal(modelName('gemini-4-argon-medium'), 'Gemini 4 Argon', 'the level is the effort');
+  assert.equal(modelName('gemini-4-argon'), 'Gemini 4 Argon');
   assert.equal(modelName('gpt-5.1-codex-mini'), 'GPT-5.1 Codex mini');
   assert.equal(modelName('o3'), 'o3');
   assert.equal(modelName('qwen3-coder'), 'qwen3-coder');
@@ -56,21 +62,27 @@ test('every mark: an SVG with a 24-unit box; only working turns, only needs_you 
         assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="16" height="16" viewBox="0 0 24 24">/);
         assert.equal(svg.includes('animateTransform'), l === 'working', `${f} ${l} ${t}`);
         assert.equal(svg.includes('<circle cx="19.6"'), l === 'needs_you', `${f} ${l} ${t}`);
-        if (l === 'done') assert.ok(svg.includes('opacity=".55"') && svg.includes('fill="none"'), `${f} done is a faded outline`);
+        if (l === 'idle' || l === 'done') assert.ok(svg.includes('<g opacity="'), `${f} ${l} is dimmed`);
       }
     }
   }
 });
 
-test('idle and done are drawn in the theme ink, never the brand colour', () => {
+test('no mark is ever drawn in plain ink: a white Claude burst is the sheepfold logo at 16 px', () => {
   for (const t of THEMES) {
-    for (const l of ['idle', 'done'] as const) {
-      assert.ok(!markSvg('claude', l, t).includes('#D97757'));
-      assert.ok(!markSvg('gemini', l, t).includes('url(#g)'));
+    for (const l of LOOKS) {
+      assert.ok(markSvg('claude', l, t).includes('#D97757'), `claude ${l} ${t} keeps its orange`);
+      assert.ok(markSvg('gpt', l, t).includes('#10A37F'), `gpt ${l} ${t} keeps its green`);
+      assert.ok(markSvg('gemini', l, t).includes('url(#g)') && markSvg('gemini', l, t).includes('<linearGradient'), `gemini ${l} ${t} keeps its gradient`);
+      for (const f of FAMILIES) assert.doesNotMatch(markSvg(f, l, t), /#424242|#C5C5C5/i, `${f} ${l} ${t} has no theme ink`);
     }
   }
-  assert.ok(markSvg('claude', 'working', 'dark').includes('#D97757'));
-  assert.notEqual(markSvg('claude', 'idle', 'light'), markSvg('claude', 'idle', 'dark'));
+});
+
+test('resting marks are told apart by how dim they are', () => {
+  const dim = (svg: string) => Number(/<g opacity="([.\d]+)"/.exec(svg)?.[1]);
+  assert.ok(dim(markSvg('claude', 'done', 'dark')) < dim(markSvg('claude', 'idle', 'dark')));
+  assert.ok(dim(markSvg('claude', 'idle', 'dark')) < 1);
 });
 
 test('media/marks holds exactly what allMarks writes (npm run marks)', () => {
@@ -107,6 +119,8 @@ function mk(over: Partial<Session> = {}): Session {
     stale: false,
     turns: 3,
     parentId: null,
+    startedAt: 0,
+    meta: [],
     ...over,
   };
 }
@@ -126,8 +140,10 @@ test('the description leads with the effort glyph for modelStyle glyph', () => {
   assert.equal(sessionDescription(mk(), NOW, true, undefined, null, 'glyph'), '⚪ 3m', 'no effort known: white');
   assert.equal(sessionDescription(mk({ model: null, effort: 'high' }), NOW, true, undefined, null, 'glyph'), '3m', 'no model: no glyph');
   assert.equal(sessionDescription(mk({ model: 'claude-sonnet-5-5', effort: 'xhigh' }), NOW, true, undefined, 'mB', 'glyph'), '🟧 3m @mB');
-  const other = sessionDescription(mk({ model: 'gpt-5-codex', effort: 'high' }), NOW, true, undefined, null, 'glyph');
-  assert.ok(/^\S.* · 3m$/.test(other) && !other.startsWith('🟡'), `a model without a Claude tier keeps its name: ${other}`);
+  assert.equal(sessionDescription(mk({ model: 'gpt-6-astra', effort: 'high' }), NOW, true, undefined, null, 'glyph'), '💛 3m', 'no name on the row');
+  assert.equal(sessionDescription(mk({ model: 'gpt-6.1-sol', effort: 'low' }), NOW, true, undefined, null, 'glyph'), '🟦 3m');
+  assert.equal(sessionDescription(mk({ model: 'gemini-4-argon-medium', effort: 'medium' }), NOW, true, undefined, null, 'glyph'), '🟢 3m');
+  assert.equal(sessionDescription(mk({ model: 'qwen3-coder', effort: null }), NOW, true, undefined, null, 'glyph'), '⚪ 3m', 'an unknown model has a glyph too');
 });
 
 test('effortGlyph: the shape is the tier, the colour the effort', () => {
@@ -137,15 +153,41 @@ test('effortGlyph: the shape is the tier, the colour the effort', () => {
   assert.deepEqual(row('claude-sonnet-5-5'), ['🟦', '🟩', '🟨', '🟧', '🟥', '⬜']);
   assert.deepEqual(row('claude-haiku-4-5'), row('claude-sonnet-5-5'), 'Haiku is a square too');
   assert.deepEqual(row('claude-fable-5-1'), ['💙', '💚', '💛', '🧡', '❤️', '🤍']);
-  assert.deepEqual(row('gemini-2.5-pro'), row('claude-opus-5-5'), 'a non-Claude model is a circle');
-  assert.deepEqual(row('gpt-5-codex'), row('claude-opus-5-5'));
+  assert.deepEqual(row('gpt-5-codex'), row('claude-opus-5-5'), 'a model the price table lacks is a circle');
   assert.deepEqual(row('something-unreadable'), row('claude-opus-5-5'));
   assert.deepEqual(row('claude-opus-5-5[1m]'), row('claude-opus-5-5'), 'a long-context id is the same tier');
   assert.equal(effortGlyph(null, 'high'), null, 'no model, no glyph');
   assert.equal(effortGlyph('<synthetic>', 'high'), null, 'a turn no model made, no glyph');
   assert.equal(effortGlyph('claude-opus-5-5', ' High '), '🟡', 'case and padding ignored');
-  assert.equal(effortGlyph('claude-opus-5-5', 'ultra'), '⚪', 'an effort the table lacks is unknown');
+  assert.equal(effortGlyph('claude-opus-5-5', 'turbo'), '⚪', 'an effort the table lacks is unknown');
+  assert.equal(effortGlyph('gpt-6-astra', 'ultra'), '❤️', "Codex's ultra is max");
   assert.equal(effortGlyph('claude-opus-5-5', undefined), '⚪');
+});
+
+test('the shape is the list price, so a model sits with what costs the same', () => {
+  const same = (a: string, b: string) => assert.equal(glyphShape(a), glyphShape(b), `${a} and ${b}`);
+  same('gpt-6-astra', 'claude-fable-5-1'); // $50 out
+  same('gemini-4-argon-medium', 'claude-opus-5-5'); // $20 out
+  same('gpt-6.1-sol', 'claude-sonnet-5-5'); // $10 out
+  same('gpt-6-sol', 'claude-sonnet-5-5');
+  same('gpt-6.1-terra', 'claude-sonnet-5-5');
+  same('gpt-6-luna', 'claude-haiku-5-5');
+  same('gemini-3.8-flash', 'claude-sonnet-5-5');
+  same('gemini-3.1-pro-preview', 'claude-sonnet-5-5');
+  assert.equal(glyphShape('claude-fable-5-1'), 'heart');
+  assert.equal(glyphShape('claude-opus-5-5'), 'circle');
+  assert.equal(glyphShape('claude-sonnet-5-5'), 'square');
+  assert.equal(listPrice('gemini-4-argon'), 20, 'the standing price, not the launch one');
+  assert.equal(listPrice('something-unreadable'), null);
+  assert.ok(HEART_FROM > CIRCLE_FROM);
+});
+
+test('a Gemini id carries its effort; no other id does', () => {
+  assert.equal(effortInModel('gemini-4-argon-medium'), 'medium');
+  assert.equal(effortInModel('gemini-4-argon'), null);
+  assert.equal(effortInModel('claude-opus-5-5'), null);
+  assert.equal(effortInModel('gpt-6-high'), null);
+  assert.equal(effortInModel(null), null);
 });
 
 test('modelStyle: the setting, and the old showModel while it is unset', () => {

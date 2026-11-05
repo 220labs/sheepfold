@@ -2,7 +2,7 @@
   "name": "sheepfold",
   "displayName": "sheepfold",
   "description": "Your coding-agent sessions from spacesheep, in a VS Code sidebar, the ones that need you first. Needs spacesheep Pro.",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "publisher": "220labs",
   "license": "MIT",
   "repository": {
@@ -42,29 +42,18 @@
     "views": {
       "sheepfold": [
         {
+          "type": "webview",
           "id": "sheepfold.sessions",
           "name": "spacesheep",
           "icon": "media/spacesheep.svg"
+        },
+        {
+          "id": "sheepfold.badge",
+          "name": "spacesheep badge",
+          "when": "sheepfold.never"
         }
       ]
     },
-    "viewsWelcome": [
-      {
-        "view": "sheepfold.sessions",
-        "contents": "Sheepfold shows your coding-agent sessions from spacesheep; the Regatta extension adds helm's board beside them. The spacesheep CLI was not found on this machine.\n[Get spacesheep](command:sheepfold.addSpacesheep)\n[Get Regatta](command:sheepfold.addRegatta)\nInstalled already? VS Code may not see your shell's PATH: set sheepfold.cli to its full path.\n[Open setting](command:workbench.action.openSettings?%5B%22sheepfold.cli%22%5D)",
-        "when": "sheepfold.status == 'missing'"
-      },
-      {
-        "view": "sheepfold.sessions",
-        "contents": "The fold is empty: no recent sessions. They wander in once the spacesheep CLI is signed in with session reporting on.\n[Refresh](command:sheepfold.refresh)",
-        "when": "sheepfold.status == 'empty'"
-      },
-      {
-        "view": "sheepfold.sessions",
-        "contents": "Could not count the sheep: the spacesheep CLI failed. The reason is shown above.\n[Refresh](command:sheepfold.refresh)\n[Open settings](command:workbench.action.openSettings?%5B%22sheepfold%22%5D)",
-        "when": "sheepfold.status == 'error'"
-      }
-    ],
     "walkthroughs": [
       {
         "id": "sheepfold.getStarted",
@@ -112,11 +101,6 @@
         "title": "Refresh",
         "category": "Sheepfold",
         "icon": "$(refresh)"
-      },
-      {
-        "command": "sheepfold.open",
-        "title": "Open Session",
-        "category": "Sheepfold"
       },
       {
         "command": "sheepfold.copySessionId",
@@ -173,13 +157,13 @@
         "icon": "$(eye-closed)"
       },
       {
-        "command": "sheepfold.toggleMore",
-        "title": "Show More or Fewer",
+        "command": "sheepfold.openById",
+        "title": "Open Session by ID",
         "category": "Sheepfold"
       },
       {
-        "command": "sheepfold.openById",
-        "title": "Open Session by ID",
+        "command": "sheepfold.search",
+        "title": "Search Sessions",
         "category": "Sheepfold"
       }
     ],
@@ -211,38 +195,6 @@
           "group": "navigation"
         }
       ],
-      "view/item/context": [
-        {
-          "command": "sheepfold.openInNewWindow",
-          "when": "view == sheepfold.sessions && viewItem =~ /nonEmpty/ && config.sheepfold.resume",
-          "group": "0_open"
-        },
-        {
-          "command": "sheepfold.showOnSpacesheep",
-          "when": "view == sheepfold.sessions && viewItem =~ /nonEmpty/",
-          "group": "0_open"
-        },
-        {
-          "command": "sheepfold.openInBrowser",
-          "when": "view == sheepfold.sessions && viewItem =~ /nonEmpty/ && config.sheepfold.openIn != 'browser'",
-          "group": "0_open"
-        },
-        {
-          "command": "sheepfold.copySessionId",
-          "when": "view == sheepfold.sessions && viewItem =~ /session/",
-          "group": "1_copy"
-        },
-        {
-          "command": "sheepfold.openOnClaudeAi",
-          "when": "view == sheepfold.sessions && viewItem =~ /hasUrl/",
-          "group": "2_open"
-        },
-        {
-          "command": "sheepfold.revealFolder",
-          "when": "view == sheepfold.sessions && viewItem =~ /local/",
-          "group": "2_open"
-        }
-      ],
       "editor/title": [
         {
           "command": "sheepfold.openTabInBrowser",
@@ -268,10 +220,6 @@
           "when": "sheepfold.tabSession"
         },
         {
-          "command": "sheepfold.open",
-          "when": "false"
-        },
-        {
           "command": "sheepfold.copySessionId",
           "when": "false"
         },
@@ -292,12 +240,40 @@
           "when": "false"
         },
         {
-          "command": "sheepfold.toggleMore",
-          "when": "false"
-        },
-        {
           "command": "sheepfold.openById",
           "when": "false"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "sheepfold.openInNewWindow",
+          "when": "webviewId == 'sheepfold.sessions' && webviewSection == 'session' && nonEmpty && config.sheepfold.resume",
+          "group": "0_open"
+        },
+        {
+          "command": "sheepfold.showOnSpacesheep",
+          "when": "webviewId == 'sheepfold.sessions' && webviewSection == 'session' && nonEmpty",
+          "group": "0_open"
+        },
+        {
+          "command": "sheepfold.openInBrowser",
+          "when": "webviewId == 'sheepfold.sessions' && webviewSection == 'session' && nonEmpty && config.sheepfold.openIn != 'browser'",
+          "group": "0_open"
+        },
+        {
+          "command": "sheepfold.copySessionId",
+          "when": "webviewId == 'sheepfold.sessions' && webviewSection == 'session'",
+          "group": "1_copy"
+        },
+        {
+          "command": "sheepfold.openOnClaudeAi",
+          "when": "webviewId == 'sheepfold.sessions' && webviewSection == 'session' && hasUrl",
+          "group": "2_open"
+        },
+        {
+          "command": "sheepfold.revealFolder",
+          "when": "webviewId == 'sheepfold.sessions' && webviewSection == 'session' && local",
+          "group": "2_open"
         }
       ]
     },
@@ -426,7 +402,7 @@
             "none"
           ],
           "enumDescriptions": [
-            "One emoji at the start of the row: its shape is the model's tier (Opus a circle, Sonnet and Haiku a square, Fable a heart), its colour the session's effort (low blue, medium green, high yellow, xhigh orange, max red, unknown white). Effort is read from the session's transcript, so a session on another machine shows white.",
+            "One emoji at the start of the row: its shape is the model's tier by list price (a heart for Fable and GPT Astra, a circle for Opus and Gemini Argon, a square for Sonnet, Haiku, GPT Sol, Terra and Luna, and Gemini Flash; a model it does not know is a circle), its colour the session's effort (low blue, medium green, high yellow, xhigh orange, max red, unknown white). Effort comes from the model's id or the session's transcript, so most sessions on another machine show white.",
             "The model's name: \"Opus 5.5 · 3m\".",
             "Nothing: the row starts with the time."
           ],

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.10.0
+
+- **Search.** A bar over the list filters it as you type: words in any order, or `/a pattern/`,
+  across every field of a session, its id included. It reaches the capped, old and empty rows,
+  and a row found by a field it does not show names that field. New command **Sheepfold: Search
+  Sessions**.
+- **A hover on the whole row.** The card shows everything the CLI reports, the digest and any
+  field it adds later included, and stays while the pointer is on it so an id can be copied.
+- The spacesheep view is a webview now, under its old id, so layouts stay: a tree view can hold
+  neither an input nor a hover past its label. The activity-bar badge moved to a hidden tree view,
+  and still shows in a window that never opened the view.
+- **GPT and Gemini get the glyph.** Every model's row starts with the emoji; no name crowds it.
+  The shape is now the model's tier by list price per million output tokens: a heart from $40
+  (Fable and GPT Astra, $50), a circle from $20 (Opus 5.5 and Gemini 4 Argon, $20 from 2026-12-01),
+  a square below (Sonnet and GPT Sol $10, GPT Terra $5, Gemini Flash, Haiku and GPT Luna $0.50).
+  Prices as of 2026-11-04, from Anthropic's, Google's and OpenAI's pricing pages. Effort reads from a Gemini id's level and from Codex's rollouts; Codex's `ultra` is red.
+- **Marks.** An idle or finished mark keeps its colour, dimmed: in plain ink, Claude's burst was the
+  Sheepfold logo at 16 px. GPT sessions wear OpenAI's mark instead of a hexagon, any other model a
+  chip instead of a ring, and an Antigravity session with no model yet the Gemini mark.
+
 ## 0.9.0
 
 - The **regatta** view (helm's board) and the **Meetings** view moved to the Regatta extension

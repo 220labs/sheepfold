@@ -61,6 +61,7 @@ import {
   tooltipFields,
   visibleSessions,
 } from '../model';
+import { welcomeFor } from '../view';
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -86,6 +87,8 @@ function mk(over: Partial<Session> = {}): Session {
     stale: false,
     turns: 3,
     parentId: null,
+    startedAt: 0,
+    meta: [],
     ...over,
   };
 }
@@ -322,7 +325,8 @@ test('firstLine skips blanks', () => {
 
 test('tooltip fields omit nulls and flag stale', () => {
   const fields = tooltipFields(mk({ model: null, branch: null, stale: true, state: 'working' }));
-  assert.deepEqual(fields.map((f) => f[0]), ['State', 'Machine', 'Folder', 'Last tool']);
+  assert.ok(!fields.some((f) => f[0] === 'Model' || f[0] === 'Branch'), 'no model, no branch: no line');
+  assert.ok(fields.every((f) => f[1] !== null));
   assert.equal(fields[0][1], 'working (stale)');
 });
 
@@ -963,16 +967,34 @@ test('the walkthrough is the one package.json contributes, with a step per tool'
   // (the view that carried it in its title, the board, moved to the Regatta extension in 0.9.0).
   const add = pkg.contributes.menus['view/title'].find((m: { command: string }) => m.command === 'sheepfold.addRegatta');
   assert.ok(add && add.group !== 'navigation' && add.when.includes('view == sheepfold.sessions'), 'Add regatta… sits in the overflow');
-  assert.ok(pkg.contributes.viewsWelcome.some((w: { contents: string }) => w.contents.includes('command:sheepfold.addSpacesheep')), 'Add spacesheep… is a welcome button');
+  assert.ok(welcomeFor('missing')?.actions.some((a) => a.action === 'addSpacesheep'), 'Add spacesheep… is a welcome button');
 });
 
 test('0.9.0: the regatta and Meetings views and their settings left for the Regatta extension', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8'));
-  assert.deepEqual(pkg.contributes.views.sheepfold.map((v: { id: string }) => v.id), ['sheepfold.sessions']);
+  assert.deepEqual(pkg.contributes.views.sheepfold.map((v: { id: string }) => v.id), ['sheepfold.sessions', 'sheepfold.badge']);
   const text = JSON.stringify(pkg.contributes);
   for (const gone of ['sheepfold.board', 'sheepfold.meetings', 'sheepfold.helm', 'sheepfold.navigator', 'config.sheepfold.regatta', 'media/regatta.svg']) {
     assert.ok(!text.includes(gone), `${gone} is gone`);
   }
   assert.deepEqual(Object.keys(pkg.contributes.configuration.properties).filter((k) => k.startsWith('sheepfold.regatta')), []);
   assert.equal(pkg.extensionDependencies, undefined, 'Regatta is found at run time, never required');
+});
+
+test('0.10.0: the list is a webview under its old id, and only the badge view is a tree, never shown', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8'));
+  const [sessions, badge] = pkg.contributes.views.sheepfold;
+  assert.equal(sessions.type, 'webview', 'layouts key on the id, so it stays');
+  assert.equal(sessions.id, 'sheepfold.sessions');
+  assert.equal(badge.when, 'sheepfold.never');
+  assert.equal(pkg.contributes.viewsWelcome, undefined, 'a webview view takes no welcome: src/view.ts says it');
+  for (const e of pkg.contributes.menus['webview/context']) {
+    assert.match(e.when, /webviewId == 'sheepfold\.sessions' && webviewSection == 'session'/, e.command);
+    assert.doesNotMatch(e.when, /viewItem/, e.command);
+  }
+});
+
+test('every file the page loads ships in the .vsix', () => {
+  const ignore = fs.readFileSync(path.join(__dirname, '..', '..', '.vscodeignore'), 'utf8');
+  for (const f of ['media/view.js', 'media/view.css', 'out/view.js', 'out/search.js']) assert.ok(ignore.includes(`!${f}`), f);
 });

@@ -6,7 +6,6 @@ import {
   offersSshResume,
   Classification,
   Group,
-  MoreRow,
   PendingOpen,
   PENDING_MAX_AGE_MS,
   PENDING_TAKEN_HOLD_MS,
@@ -16,14 +15,11 @@ import {
   Session,
   State,
   badgeTooltip,
-  childLayout,
   classify,
   claudeCodeUri,
   compileDispatchedPattern,
-  dispatchedLayout,
   clickHint,
   decidePending,
-  escapeMarkdown,
   excludeEmpty,
   expandHome,
   FALLBACK_BASE,
@@ -31,12 +27,11 @@ import {
   mirrorFromStatus,
   mirrorPageUrl,
   resolveOpenIn,
+  searchFields,
   findRemote,
   firstLine,
-  groupLayout,
   groupSessions,
   iconState,
-  isActive,
   isLocal,
   refreshDelaySeconds,
   MachineLabel,
@@ -48,7 +43,6 @@ import {
   ModelStyle,
   machineName,
   mirrorSessionUrl,
-  moreLabel,
   nudgeFor,
   nudgeText,
   parseSessions,
@@ -67,8 +61,10 @@ import {
 } from './model';
 import {
   ChildLinks,
+  CodexEfforts,
   TranscriptIndex,
   childLinksDir,
+  codexSessionsDir,
   readCliSettings,
   deletePending,
   deletePendingIf,
@@ -79,17 +75,13 @@ import {
 } from './local';
 import { markFile, modelFamily } from './marks';
 import { HelmNote, LinkHost, REGATTA_ID, RegattaLink } from './regattaLink';
+import { Query, findMatch, isSearching, parseQuery, resultLine } from './search';
+import { RowParts, ViewHover, ViewIcon, ViewNode, WelcomeAction, buildNodes, welcomeFor } from './view';
 
 const CLAUDE_OPEN_COMMAND = 'claude-vscode.editor.open';
 // Its id as `vscode.extensions.getExtension` takes it (the manifest says `Anthropic`; ids
 // compare without case).
 const CLAUDE_EXTENSION_ID = 'anthropic.claude-code';
-
-type Node =
-  | { kind: 'group'; group: Group }
-  | { kind: 'session'; session: Session; group: Group }
-  | { kind: 'dispatched'; group: Group; count: number; expanded: boolean }
-  | { kind: 'more'; more: MoreRow; scope: string };
 
 const KEY_SHOW_HOSTS = 'sheepfold.showHosts';
 const KEY_SHOW_ALL = 'sheepfold.showAllInactive';
@@ -159,14 +151,26 @@ function runCli(cli: string, args: readonly string[] = ['sessions', 'list', '--l
   });
 }
 
-class SessionsProvider implements vscode.TreeDataProvider<Node> {
-  private readonly changed = new vscode.EventEmitter<Node | undefined>();
-  readonly onDidChangeTreeData = this.changed.event;
+/** What the page sends (media/view.js). */
+type PageMessage =
+  | { type: 'ready'; query: string }
+  | { type: 'query'; text: string }
+  | { type: 'open'; id: string }
+  | { type: 'more'; scope: string }
+  | { type: 'run'; action: WelcomeAction };
 
+class SessionsProvider implements vscode.WebviewViewProvider {
+  private view: vscode.WebviewView | undefined;
+  private readonly visibility = new vscode.EventEmitter<boolean>();
+  /** Fires when the view is shown or hidden. */
+  readonly onDidChangeVisible = this.visibility.event;
+
+  // Every row, whatever the search says: the badge and the nudges must not shrink with a filter.
   private groups: Group[] = [];
   private sessions: Session[] = [];
   private classes = new Map<string, Classification>();
   private readonly index = new TranscriptIndex(claudeConfigDir());
+  private readonly codex = new CodexEfforts(codexSessionsDir(process.env, os.homedir()));
   private readonly links = new ChildLinks(childLinksDir(os.homedir()));
   private parents = new Map<string, string>();
   // The state each row showed at the last good refresh; empty until the first, so the first
@@ -180,12 +184,79 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
   // extension (src/regattaLink.ts); empty without it.
   private helmNotes: ReadonlyMap<string, HelmNote> = new Map();
   private now = Date.now();
+  private query: Query = { kind: 'none' };
+  /** The rows the bar leaves, by the field that matched; empty when it leaves them all. */
+  private found: Group[] = [];
+  private hits = new Map<string, string>();
+  /** The list stops at the CLI's limit: more sessions exist than were searched. */
+  private more = false;
+  /** The line over the list when nothing is searched for. */
+  line: string | null = null;
+  private wantsSearchFocus = false;
   error: string | null = null;
   /** The last run failed because the CLI is not installed (and no run has worked since). */
   missing = false;
   loaded = false;
 
-  constructor(private readonly state: vscode.Memento) {}
+  constructor(
+    private readonly state: vscode.Memento,
+    private readonly extensionUri: vscode.Uri,
+    private readonly run: (action: WelcomeAction) => void,
+  ) {}
+
+  get visible(): boolean {
+    return this.view?.visible ?? false;
+  }
+
+  /** The view's description; the view exists only once it was first shown. */
+  set description(text: string) {
+    if (this.view) this.view.description = text;
+  }
+
+  resolveWebviewView(view: vscode.WebviewView): void {
+    this.view = view;
+    const media = vscode.Uri.joinPath(this.extensionUri, 'media');
+    view.webview.options = { enableScripts: true, localResourceRoots: [media] };
+    view.webview.html = pageHtml(view.webview, media);
+    view.description = thisMachine();
+    view.webview.onDidReceiveMessage((m: PageMessage) => this.onMessage(m));
+    view.onDidChangeVisibility(() => this.visibility.fire(view.visible));
+    view.onDidDispose(() => {
+      if (this.view === view) this.view = undefined;
+    });
+    this.visibility.fire(view.visible);
+  }
+
+  private onMessage(m: PageMessage): void {
+    switch (m.type) {
+      case 'ready':
+        this.query = parseQuery(m.query);
+        this.rebuild();
+        if (this.wantsSearchFocus) this.focusSearch();
+        return;
+      case 'query':
+        this.query = parseQuery(m.text);
+        this.rebuild();
+        return;
+      case 'open': {
+        const s = this.sessionById(m.id);
+        const c = s && this.classOf(s);
+        if (s && c) void openSession(s, c);
+        return;
+      }
+      case 'more':
+        this.toggleMore(m.scope);
+        return;
+      case 'run':
+        this.run(m.action);
+        return;
+    }
+  }
+
+  focusSearch(): void {
+    this.wantsSearchFocus = !this.view;
+    void this.view?.webview.postMessage({ type: 'focusSearch' });
+  }
 
   get showHosts(): boolean {
     return this.state.get<boolean>(KEY_SHOW_HOSTS, false);
@@ -197,7 +268,7 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
 
   async toggleHosts(): Promise<void> {
     await this.state.update(KEY_SHOW_HOSTS, !this.showHosts);
-    this.changed.fire(undefined);
+    this.post();
   }
 
   async setShowAllInactive(on: boolean): Promise<void> {
@@ -208,7 +279,7 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
   /** The link calls this only when the notes or Regatta's presence changed, so every call repaints. */
   setHelmNotes(notes: ReadonlyMap<string, HelmNote>): void {
     this.helmNotes = notes;
-    this.changed.fire(undefined);
+    this.rebuild();
   }
 
   toggleMore(scope: string): void {
@@ -233,26 +304,72 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
     return this.labels.label;
   }
 
-  /** Regroup the rows already fetched (cap and toggle changes need no CLI run). */
+  /** Regroup the rows already fetched (cap, toggle and search changes need no CLI run). */
   rebuild(): void {
-    this.groups = groupSessions(this.sessions, {
+    const options = {
       now: this.now,
+      expanded: this.expanded,
+      isDispatched: (s: Session) => this.classes.get(s.sessionId)?.dispatched ?? false,
+      // The CLI's parent_id works across machines; a local link file covers a CLI without it.
+      parentOf: (s: Session) => s.parentId ?? this.parents.get(s.sessionId) ?? null,
+    };
+    this.groups = groupSessions(this.sessions, {
+      ...options,
       hideDoneAfterHours: settings().get<number>('hideDoneAfterHours', 24),
       exclude: excludeEmpty(this.classes, settings().get<boolean>('showEmpty', false)),
       inactivePerGroup: settings().get<number>('inactivePerGroup', 3),
       showAllInactive: this.showAllInactive,
-      expanded: this.expanded,
-      isDispatched: (s) => this.classes.get(s.sessionId)?.dispatched ?? false,
-      // The CLI's parent_id works across machines; a local link file covers a CLI without it.
-      parentOf: (s) => s.parentId ?? this.parents.get(s.sessionId) ?? null,
     });
-    this.changed.fire(undefined);
+    this.hits = new Map();
+    if (isSearching(this.query)) {
+      for (const s of this.sessions) {
+        const field = findMatch(this.query, this.fieldsOf(s));
+        if (field) this.hits.set(s.sessionId, field);
+      }
+      // A search reaches every row fetched: the old, the capped and the empty ones too.
+      this.found = groupSessions(this.sessions, {
+        ...options,
+        hideDoneAfterHours: 0,
+        exclude: (s) => !this.hits.has(s.sessionId),
+        showAllInactive: true,
+      });
+    }
+    this.post();
+  }
+
+  /** `searchFields`, and helm's note when there is one. */
+  private fieldsOf(s: Session): Array<readonly [string, string]> {
+    const note = this.helmNotes.get(s.sessionId);
+    return [...searchFields(s, this.label(s), thisMachine(), this.now), ...(note ? ([['Helm', `${note.word} ${note.line}`]] as const) : [])];
+  }
+
+  /** Send the page what it should show. Nothing listens until the view was first shown. */
+  post(): void {
+    const view = this.view;
+    if (!view) return;
+    const searching = isSearching(this.query);
+    const welcome = this.status === 'ok' || this.status === 'loading' ? null : welcomeFor(this.status);
+    const nodes: ViewNode[] = welcome
+      ? []
+      : buildNodes(searching ? this.found : this.groups, {
+          row: (s, g, kids) => this.row(s, kids, view.webview),
+          matched: searching ? this.hits : undefined,
+        });
+    void view.webview.postMessage({
+      type: 'state',
+      nodes,
+      searching,
+      bad: this.query.kind === 'bad',
+      line: resultLine(this.query, this.hits.size, this.sessions.length, this.more) ?? this.line,
+      welcome,
+    });
   }
 
   async refresh(): Promise<void> {
     try {
       const parsed = parseSessions(await runCli(settings().get<string>('cli', 'spacesheep')));
       this.now = parsed.now ?? Date.now();
+      this.more = parsed.more;
       this.index.setConfigDir(claudeConfigDir());
       readCli();
       const { hostname, localMachines } = localOptions();
@@ -266,9 +383,14 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
       this.classes = new Map();
       for (const s of parsed.sessions) {
         const here = isLocal(s.machine, hostname, localMachines, cliMachine);
-        // Effort: the CLI's, else the newest turn of a transcript on this machine; a remote
-        // session's stays unknown.
-        if (!s.effort && here) s.effort = this.index.effort(s.sessionId, s.cwd ? expandHome(s.cwd, home) : null);
+        // Effort: the CLI's, the model id's, else the newest turn of a transcript on this
+        // machine (Claude Code's or Codex's); a remote session's stays unknown.
+        if (!s.effort && here) {
+          s.effort =
+            s.source === 'codex'
+              ? this.codex.effort(s.sessionId, s.startedAt)
+              : this.index.effort(s.sessionId, s.cwd ? expandHome(s.cwd, home) : null);
+        }
         this.classes.set(
           s.sessionId,
           classify(s, {
@@ -317,101 +439,57 @@ class SessionsProvider implements vscode.TreeDataProvider<Node> {
     return this.groups.length === 0 ? 'empty' : 'ok';
   }
 
-  getChildren(node?: Node): Node[] {
-    if (!node) return this.groups.map((group) => ({ kind: 'group', group }));
-    const layout =
-      node.kind === 'group'
-        ? groupLayout(node.group)
-        : node.kind === 'dispatched'
-          ? dispatchedLayout(node.group)
-          : node.kind === 'session'
-            ? childLayout(node.group, node.session.sessionId)
-            : [];
-    return layout.map((item): Node => {
-      if (item.kind === 'session') return { kind: 'session', session: item.session, group: (node as { group: Group }).group };
-      if (item.kind === 'dispatched') return { kind: 'dispatched', group: (node as { group: Group }).group, count: item.count, expanded: item.expanded };
-      return { kind: 'more', more: item.more, scope: item.scope };
-    });
-  }
-
-  getTreeItem(node: Node): vscode.TreeItem {
-    if (node.kind === 'group') {
-      const g = node.group;
-      const item = new vscode.TreeItem(
-        g.key,
-        g.collapsed ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded,
-      );
-      item.description = g.description;
-      item.contextValue = 'group';
-      // A stable id keeps the user's expand/collapse choice across refreshes.
-      item.id = `group:${g.key}`;
-      return item;
-    }
-    if (node.kind === 'dispatched') {
-      const item = new vscode.TreeItem(
-        `dispatched (${node.count})`,
-        node.expanded ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed,
-      );
-      // VS Code keeps the expansion it remembers for a known id; the id carries the state we
-      // want, so a node whose rows turn active opens again.
-      item.id = `dispatched:${node.group.key}:${node.expanded ? 'open' : 'shut'}`;
-      item.iconPath = new vscode.ThemeIcon('rocket');
-      item.contextValue = 'dispatched';
-      item.tooltip = 'Non-interactive sessions: started by another tool rather than typed into.';
-      return item;
-    }
-    if (node.kind === 'more') {
-      const item = new vscode.TreeItem(moreLabel(node.more), vscode.TreeItemCollapsibleState.None);
-      item.id = `more:${node.scope}`;
-      item.iconPath = new vscode.ThemeIcon('ellipsis');
-      item.contextValue = 'more';
-      item.command = { command: 'sheepfold.toggleMore', title: 'Toggle', arguments: [node] };
-      return item;
-    }
-    const s = node.session;
+  /** A session's row: what used to be its TreeItem. */
+  private row(s: Session, kids: number, webview: vscode.Webview): RowParts {
     const c = this.classOf(s);
     const { hostname, localMachines } = localOptions();
     const local = isLocal(s.machine, hostname, localMachines, cliMachine);
-    // A row that started other sessions holds them; open while any of them is active.
-    const kids = node.group.children.get(s.sessionId) ?? [];
-    const item = new vscode.TreeItem(
-      sessionLabel(s, c?.firstUser),
-      kids.length === 0
-        ? vscode.TreeItemCollapsibleState.None
-        : kids.some(isActive)
-          ? vscode.TreeItemCollapsibleState.Expanded
-          : vscode.TreeItemCollapsibleState.Collapsed,
-    );
-    // A row with children carries its wanted expansion in its id, as the dispatched node does.
-    item.id = kids.length === 0 ? `session:${s.sessionId}` : `session:${s.sessionId}:${kids.some(isActive) ? 'open' : 'shut'}`;
     const note = this.helmNotes.get(s.sessionId);
-    item.description = [
-      sessionDescription(
-        s,
-        this.now,
+    return {
+      label: sessionLabel(s, c?.firstUser),
+      description: [
+        sessionDescription(
+          s,
+          this.now,
+          local,
+          c,
+          this.showHosts ? (s.machine ? machineName(s.machine) : thisMachine()) : null,
+          modelStyle(),
+          this.labeler(),
+        ),
+        note?.word,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      icon: viewIcon(s, webview),
+      hover: hoverFor(s, c, thisMachine(), this.now, kids, note),
+      context: {
+        webviewSection: 'session',
+        sessionId: s.sessionId,
         local,
-        c,
-        this.showHosts ? (s.machine ? machineName(s.machine) : thisMachine()) : null,
-        modelStyle(),
-        this.labeler(),
-      ),
-      note?.word,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    item.iconPath = iconFor(s);
-    item.tooltip = tooltipFor(s, c, thisMachine(), kids.length, note);
-    item.contextValue = [
-      'session',
-      local ? 'local' : 'remote',
-      s.url ? 'hasUrl' : '',
-      c && c.kind !== 'empty' ? 'nonEmpty' : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-    item.command = { command: 'sheepfold.open', title: 'Open Session', arguments: [node] };
-    return item;
+        hasUrl: Boolean(s.url),
+        nonEmpty: Boolean(c && c.kind !== 'empty'),
+      },
+    };
   }
+}
+
+/** The page: every style and script is a file of ours, so the policy needs no inline anything. */
+function pageHtml(webview: vscode.Webview, media: vscode.Uri): string {
+  const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'view.css'));
+  const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'view.js'));
+  const src = webview.cspSource;
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${src}; style-src ${src}; script-src ${src};">
+<link rel="stylesheet" href="${css}"></head>
+<body>
+<div class="bar"><input id="search" class="search" type="text" spellcheck="false" placeholder="Search sessions, or /pattern/" title="Search every field of a session: title, id, branch, folder, model, machine…"></div>
+<div id="line" class="line"></div>
+<div id="list" class="list" role="tree" data-vscode-context='{"preventDefaultContextMenuItems":true}'></div>
+<div id="hover" class="hover" role="tooltip" hidden></div>
+<script src="${js}"></script>
+</body></html>`;
 }
 
 // media/marks in the installed extension; set at activation.
@@ -426,6 +504,15 @@ function iconFor(s: Session): vscode.TreeItem['iconPath'] {
     light: vscode.Uri.joinPath(marksDir, markFile(family, look, 'light')),
     dark: vscode.Uri.joinPath(marksDir, markFile(family, look, 'dark')),
   };
+}
+
+/** The same mark as the page can load it. */
+function viewIcon(s: Session, webview: vscode.Webview): ViewIcon | null {
+  if (!marksDir) return null;
+  const family = modelFamily(s.model, s.source);
+  const look = iconState(s);
+  const uri = (theme: 'light' | 'dark') => webview.asWebviewUri(vscode.Uri.joinPath(marksDir!, markFile(family, look, theme))).toString();
+  return { light: uri('light'), dark: uri('dark') };
 }
 
 /** `sheepfold.modelStyle`; the old `showModel: false` still means `none` if modelStyle is unset. */
@@ -447,16 +534,15 @@ function remoteFor(s: Session) {
   return findRemote(settings().get<unknown>('remotes'), s.machine);
 }
 
-function tooltipFor(s: Session, c: Classification | undefined, here: string, started = 0, note?: HelmNote): vscode.MarkdownString {
-  const md = new vscode.MarkdownString(undefined, false);
-  md.appendMarkdown(`**${escapeMarkdown(sessionLabel(s, c?.firstUser))}**\n\n`);
-  for (const [label, value] of tooltipFields(s, here)) {
-    md.appendMarkdown(`${label}: ${escapeMarkdown(value)}  \n`);
-  }
-  if (started > 0) md.appendMarkdown(`Started: ${started === 1 ? '1 session' : `${started} sessions`}, nested below  \n`);
-  if (note) md.appendMarkdown(`${escapeMarkdown(note.line)}  \n`);
-  if (c) md.appendMarkdown(`\n${escapeMarkdown(clickHint(c, s, remoteFor(s) !== null, resumeEnabled()))}`);
-  return md;
+function hoverFor(s: Session, c: Classification | undefined, here: string, now: number, started = 0, note?: HelmNote): ViewHover {
+  const lines: string[] = [];
+  if (started > 0) lines.push(`Started ${started === 1 ? '1 session' : `${started} sessions`}, nested below.`);
+  if (note) lines.push(note.line);
+  if (c) lines.push(clickHint(c, s, remoteFor(s) !== null, resumeEnabled()));
+  const title = sessionLabel(s, c?.firstUser);
+  // The card's heading is the title already; a `Title` line only earns its place when it differs.
+  const fields = tooltipFields(s, here, now).filter(([label, value]) => label !== 'Title' || value !== title);
+  return { title, fields, lines };
 }
 
 let noMirrorNoticeShown = false;
@@ -876,9 +962,13 @@ async function openSession(s: Session, c: Classification): Promise<void> {
   }
 }
 
+// The view's provider; set at activation.
+let sessions: SessionsProvider | undefined;
+
+/** The session of a right-clicked row: VS Code hands a menu command the row's `data-vscode-context`. */
 function sessionOf(arg: unknown): Session | undefined {
-  const node = arg as Node | undefined;
-  return node && node.kind === 'session' ? node.session : undefined;
+  const id = (arg as { sessionId?: unknown } | undefined)?.sessionId;
+  return typeof id === 'string' ? sessions?.sessionById(id) : undefined;
 }
 
 /**
@@ -911,9 +1001,22 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
     }),
     { dispose: () => pendingWatches.forEach((t) => clearTimeout(t)) },
   );
-  const provider = new SessionsProvider(context.globalState);
-  const view = vscode.window.createTreeView('sheepfold.sessions', { treeDataProvider: provider });
-  view.description = thisMachine();
+  const provider = new SessionsProvider(context.globalState, context.extensionUri, (action) => {
+    const open = (setting: string) => vscode.commands.executeCommand('workbench.action.openSettings', setting);
+    if (action === 'addSpacesheep') void openWalkthrough('spacesheep');
+    else if (action === 'addRegatta') void vscode.commands.executeCommand('sheepfold.addRegatta');
+    else if (action === 'openCliSetting') void open('sheepfold.cli');
+    else if (action === 'openSettings') void open('sheepfold');
+    else void vscode.commands.executeCommand('sheepfold.refresh');
+  });
+  sessions = provider;
+  // A webview view exists only once it was first shown, and the badge must work before that: a
+  // never-shown view is the usual case in a window on other work. So the badge lives on a tree
+  // view nothing shows (package.json's `when` is never true), which VS Code still counts for the
+  // container's icon (checked on 1.142, 2026-11-04).
+  const badgeView = vscode.window.createTreeView('sheepfold.badge', {
+    treeDataProvider: { getChildren: () => [], getTreeItem: (e: never) => e },
+  });
   const publishToggles = () =>
     void vscode.commands.executeCommand('setContext', 'sheepfold.showAllInactive', provider.showAllInactive);
   publishToggles();
@@ -944,7 +1047,7 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
   };
 
   const publish = () => {
-    view.description = thisMachine();
+    provider.description = thisMachine();
     void vscode.commands.executeCommand('setContext', 'sheepfold.status', provider.status);
     // Left unset until the first run is over, so a view that hides on it starts shown.
     if (provider.loaded) {
@@ -954,9 +1057,10 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
     const groups = provider.groupList;
     const { needsYou } = tally(groups);
     const tip = badgeTooltip(needsYou);
-    view.badge = tip ? { value: needsYou, tooltip: tip } : undefined;
-    // A missing CLI is the welcome's to say, not the line above the tree.
-    view.message = (provider.missing ? undefined : provider.error) ?? quietLine(groups) ?? undefined;
+    badgeView.badge = tip ? { value: needsYou, tooltip: tip } : undefined;
+    // A missing CLI is the welcome's to say, not the line above the list.
+    provider.line = (provider.missing ? null : provider.error) ?? quietLine(groups);
+    provider.post();
     if (provider.nudge && settings().get<boolean>('nudges', true)) showNudge(provider.nudge);
     sessionsChanged.fire();
   };
@@ -974,7 +1078,7 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
   const schedule = () => {
     clearTimeout(timer);
     timer = undefined;
-    const seconds = refreshDelaySeconds(settings().get<unknown>('refreshSeconds', 20), view.visible);
+    const seconds = refreshDelaySeconds(settings().get<unknown>('refreshSeconds', 20), provider.visible);
     timer = setTimeout(async () => {
       await refresh();
       schedule();
@@ -982,14 +1086,18 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
   };
 
   context.subscriptions.push(
-    view,
+    vscode.window.registerWebviewViewProvider('sheepfold.sessions', provider, {
+      // Hidden, the page keeps its rows, its scroll and what the user typed.
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+    badgeView,
     nudgeItem,
     { dispose: () => clearTimeout(timer) },
     { dispose: () => clearTimeout(nudgeTimer) },
-    view.onDidChangeVisibility(async (e) => {
+    provider.onDidChangeVisible(async (visible) => {
       // Hidden or shown, the list keeps refreshing (the badge and the nudges need it); showing
       // the view refreshes at once and goes back to the faster interval.
-      if (e.visible) {
+      if (visible) {
         await refresh();
       }
       schedule();
@@ -1003,10 +1111,9 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
       await refresh();
       schedule();
     }),
-    vscode.commands.registerCommand('sheepfold.open', async (arg: unknown) => {
-      const s = sessionOf(arg);
-      const c = s && provider.classOf(s);
-      if (s && c) await openSession(s, c);
+    vscode.commands.registerCommand('sheepfold.search', async () => {
+      await vscode.commands.executeCommand('sheepfold.sessions.focus');
+      provider.focusSearch();
     }),
     vscode.commands.registerCommand('sheepfold.openById', async (id: unknown) => {
       nudgeItem.hide();
@@ -1026,10 +1133,6 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
     vscode.commands.registerCommand('sheepfold.toggleInactiveOff', async () => {
       await provider.setShowAllInactive(false);
       publishToggles();
-    }),
-    vscode.commands.registerCommand('sheepfold.toggleMore', (arg: unknown) => {
-      const node = arg as Node | undefined;
-      if (node && node.kind === 'more') provider.toggleMore(node.scope);
     }),
     vscode.commands.registerCommand('sheepfold.openInNewWindow', async (arg: unknown) => {
       const s = sessionOf(arg);
