@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { classify, clickHint, ClassifyContext, excludeEmpty, groupSessions, openHint, parseSessions, searchFields, Session, sessionLabel, tooltipFields } from '../model';
 import { findMatch, parseQuery } from '../search';
 import { buildNodes, RowParts, ViewNode, welcomeFor } from '../view';
@@ -168,6 +170,11 @@ test('a row is named for what it says, then its worktree, then its id', () => {
   assert.equal(sessionLabel(mk('abcdefghij', { ...RUN, title: boiler, firstAsk: 'fix the retry' })), 'fix the retry');
   assert.equal(sessionLabel(mk('abcdefghij', { title: null, cwd: '/tmp/x' })), 'abcdefgh');
   assert.equal(sessionLabel(mk('abcdefghij', { title: 'Mine', cwd: '/work/.claude/worktrees/w' })), 'Mine');
+});
+
+test('the card covers about ten rows, so it never takes the pointer from them', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', '..', 'media', 'view.css'), 'utf8');
+  assert.match(/\.hover \{[^}]*\}/.exec(css)?.[0] ?? '', /pointer-events: none/);
 });
 
 test('the view says what is wrong instead of rows', () => {

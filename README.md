@@ -86,8 +86,9 @@ names that field at its right. Enter opens the first row found, Escape clears th
 arrow walks the rows, and ⌘F (Ctrl+F) or **Sheepfold: Search Sessions** comes back to the bar. The
 search covers the newest 100 sessions, and says so when more exist.
 
-Hover anywhere on a row for everything known about the session; the card stays while the pointer
-is on it, so an id can be selected and copied.
+Rest the pointer anywhere on a row for everything known about the session, after VS Code's own
+hover delay (`workbench.hover.delay`). The card goes when the pointer leaves the row, and rows
+under it stay clickable; **Copy Session ID** is on the row's right-click menu.
 
 The view's description is this machine's name as the spacesheep CLI reports it (the name given
 to `spacesheep connect` or `--machine`, else the host name without `.local`, `.lan` or `.home`);
