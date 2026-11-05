@@ -249,13 +249,22 @@ function rolloutDays(root: string, at: number): string[] {
 export class CodexEfforts {
   private files = new Map<string, string>();
   private efforts = new Map<string, { size: number; effort: string | null }>();
+  // When each id was last looked for in vain: a rollout can appear after its row, so a miss is
+  // retried, but not on every refresh (three directory listings a row, on the extension host).
+  private misses = new Map<string, number>();
 
-  constructor(private readonly root: string) {}
+  constructor(
+    private readonly root: string,
+    private readonly retryMs = 5 * 60_000,
+    private readonly clock: () => number = Date.now,
+  ) {}
 
   private locate(sessionId: string, startedAt: number): string | null {
     const known = this.files.get(sessionId);
     if (known) return known;
     if (startedAt <= 0) return null;
+    const missed = this.misses.get(sessionId);
+    if (missed !== undefined && this.clock() - missed < this.retryMs) return null;
     const suffix = `-${sessionId}.jsonl`;
     for (const day of rolloutDays(this.root, startedAt)) {
       let names: string[];
@@ -268,9 +277,11 @@ export class CodexEfforts {
       if (name) {
         const file = path.join(day, name);
         this.files.set(sessionId, file);
+        this.misses.delete(sessionId);
         return file;
       }
     }
+    this.misses.set(sessionId, this.clock());
     return null;
   }
 

@@ -80,7 +80,8 @@ data), the OpenAI one lobehub's (MIT); all remain their owners' trademarks and o
 The bar on top filters the list as you type. Words match in any order and any case, each in any
 field of a session: its title, id, branch, folder, repo, model, machine, state, first ask, digest
 and anything else the CLI sends. Wrap a regular expression in slashes for a pattern
-(`/^gemini-4/`, `/fix-\d+/`); it ignores case unless you give it flags. A search reaches every
+(`/^gemini-4/`, `/fix-\d+/`); it ignores case unless you give it flags. A path whose last part is
+only flag letters (`/src/vim`) reads as a pattern too: type it without the leading slash. A search reaches every
 session fetched, the capped, old and empty ones too, and a row found by a field it does not show
 names that field at its right. Enter opens the first row found, Escape clears the bar, the down
 arrow walks the rows, and ⌘F (Ctrl+F) or **Sheepfold: Search Sessions** comes back to the bar. The
