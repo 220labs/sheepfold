@@ -6,6 +6,7 @@
 // since a pane's body is at least 120), and show a hover across the whole row (a tree's hover
 // stops at the label: the indent, the twistie and the row's end show none).
 
+import type { Glyph } from './marks';
 import { childLayout, dispatchedLayout, Group, groupLayout, isActive, LayoutItem, moreLabel, Session } from './model';
 
 export interface ViewHover {
@@ -27,6 +28,8 @@ export interface ViewNode {
   kind: 'group' | 'session' | 'dispatched' | 'more';
   label: string;
   description: string;
+  /** Drawn before the description: the model's tier and the session's effort. */
+  glyph?: Glyph;
   icon: ViewIcon | null;
   hover: ViewHover | null;
   children: ViewNode[];
@@ -43,7 +46,7 @@ export interface ViewNode {
 }
 
 /** What the extension knows about one session row. */
-export type RowParts = Pick<ViewNode, 'label' | 'description' | 'icon' | 'hover' | 'context'>;
+export type RowParts = Pick<ViewNode, 'label' | 'description' | 'glyph' | 'icon' | 'hover' | 'context'>;
 
 export interface BuildOptions {
   row: (s: Session, g: Group, children: number) => RowParts;

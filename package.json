@@ -402,7 +402,7 @@
             "none"
           ],
           "enumDescriptions": [
-            "One emoji at the start of the row: its shape is the model's tier by list price (a heart for Fable and GPT Astra, a circle for Opus and Gemini Argon, a square for Sonnet, Haiku, GPT Sol, Terra and Luna, and Gemini Flash; a model it does not know is a circle), its colour the session's effort (low blue, medium green, high yellow, xhigh orange, max red, unknown white). Effort comes from the model's id or the session's transcript, so most sessions on another machine show white.",
+            "One small shape after the title: its shape is the model's tier by list price (a diamond for Fable and GPT Astra, a circle for Opus and Gemini Argon, a square for Sonnet, Haiku, GPT Sol, Terra and Luna, and Gemini Flash; a model it does not know is a circle), its colour the session's effort (low blue, medium green, high yellow, xhigh orange, max red, unknown hollow). Effort comes from the model's id or the session's transcript, so most sessions on another machine are hollow.",
             "The model's name: \"Opus 5.5 · 3m\".",
             "Nothing: the row starts with the time."
           ],

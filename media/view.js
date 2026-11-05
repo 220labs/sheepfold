@@ -63,6 +63,7 @@
     else if (n.kind === 'dispatched') row.append(span('glyph', '⇉'));
     else if (n.kind === 'more') row.append(span('glyph', '…'));
     row.append(span('label', n.label));
+    if (n.glyph) row.append(span(`tier ${n.glyph.shape} ${n.glyph.level}`, ''));
     if (n.description) row.append(span('desc', n.description));
     if (n.matched) row.append(span('found', n.matched));
     row.node = n;

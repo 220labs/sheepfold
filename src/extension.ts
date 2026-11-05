@@ -73,7 +73,7 @@ import {
   writePending,
   writePendingOverSsh,
 } from './local';
-import { markFile, modelFamily } from './marks';
+import { effortGlyph, markFile, modelFamily } from './marks';
 import { HelmNote, LinkHost, REGATTA_ID, RegattaLink } from './regattaLink';
 import { Query, findMatch, isSearching, parseQuery, resultLine } from './search';
 import { RowParts, ViewHover, ViewIcon, ViewNode, WelcomeAction, buildNodes, welcomeFor } from './view';
@@ -445,8 +445,10 @@ class SessionsProvider implements vscode.WebviewViewProvider {
     const { hostname, localMachines } = localOptions();
     const local = isLocal(s.machine, hostname, localMachines, cliMachine);
     const note = this.helmNotes.get(s.sessionId);
+    const style = modelStyle();
     return {
       label: sessionLabel(s, c?.firstUser),
+      glyph: (style === 'glyph' && effortGlyph(s.model, s.effort)) || undefined,
       description: [
         sessionDescription(
           s,
@@ -454,7 +456,7 @@ class SessionsProvider implements vscode.WebviewViewProvider {
           local,
           c,
           this.showHosts ? (s.machine ? machineName(s.machine) : thisMachine()) : null,
-          modelStyle(),
+          style,
           this.labeler(),
         ),
         note?.word,

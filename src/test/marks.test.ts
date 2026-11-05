@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { CIRCLE_FROM, FAMILIES, HEART_FROM, LOOKS, THEMES, allMarks, effortGlyph, effortInModel, glyphShape, listPrice, markFile, markSvg, markTitle, modelFamily, modelName } from '../marks';
+import { CIRCLE_FROM, DIAMOND_FROM, FAMILIES, LOOKS, THEMES, allMarks, effortGlyph, effortInModel, glyphShape, listPrice, markFile, markSvg, markTitle, modelFamily, modelName } from '../marks';
 import { parseSessions, resolveModelStyle, sessionDescription, tooltipFields, Session } from '../model';
 
 test('modelFamily: by model id, then by source', () => {
@@ -134,34 +134,37 @@ test('the description leads with the model name for modelStyle name', () => {
   assert.equal(sessionDescription(mk(), NOW, true, undefined, null, 'none'), '3m');
 });
 
-test('the description leads with the effort glyph for modelStyle glyph', () => {
-  assert.equal(sessionDescription(mk({ effort: 'high' }), NOW, true, undefined, null, 'glyph'), '🟡 3m');
-  assert.equal(sessionDescription(mk({ effort: 'high' }), NOW, false, undefined, null, 'glyph', (m) => m.slice(0, 2)), '🟡 3m ⇄ la');
-  assert.equal(sessionDescription(mk(), NOW, true, undefined, null, 'glyph'), '⚪ 3m', 'no effort known: white');
-  assert.equal(sessionDescription(mk({ model: null, effort: 'high' }), NOW, true, undefined, null, 'glyph'), '3m', 'no model: no glyph');
-  assert.equal(sessionDescription(mk({ model: 'claude-sonnet-5-5', effort: 'xhigh' }), NOW, true, undefined, 'mB', 'glyph'), '🟧 3m @mB');
-  assert.equal(sessionDescription(mk({ model: 'gpt-6-astra', effort: 'high' }), NOW, true, undefined, null, 'glyph'), '💛 3m', 'no name on the row');
-  assert.equal(sessionDescription(mk({ model: 'gpt-6.1-sol', effort: 'low' }), NOW, true, undefined, null, 'glyph'), '🟦 3m');
-  assert.equal(sessionDescription(mk({ model: 'gemini-4-argon-medium', effort: 'medium' }), NOW, true, undefined, null, 'glyph'), '🟢 3m');
-  assert.equal(sessionDescription(mk({ model: 'qwen3-coder', effort: null }), NOW, true, undefined, null, 'glyph'), '⚪ 3m', 'an unknown model has a glyph too');
+test('in glyph style the description holds no model: the row draws the glyph', () => {
+  assert.equal(sessionDescription(mk({ effort: 'high' }), NOW, true, undefined, null, 'glyph'), '3m');
+  assert.equal(sessionDescription(mk({ effort: 'high' }), NOW, false, undefined, null, 'glyph', (m) => m.slice(0, 2)), '3m ⇄ la');
+  assert.equal(sessionDescription(mk({ model: 'gpt-6-astra' }), NOW, true, undefined, null, 'glyph'), '3m', 'no long name');
+  assert.equal(sessionDescription(mk({ model: 'claude-sonnet-5-5' }), NOW, true, undefined, 'mB', 'glyph'), '3m @mB');
 });
 
 test('effortGlyph: the shape is the tier, the colour the effort', () => {
   const E = ['low', 'medium', 'high', 'xhigh', 'max', null];
-  const row = (model: string | null) => E.map((e) => effortGlyph(model, e));
-  assert.deepEqual(row('claude-opus-5-5'), ['🔵', '🟢', '🟡', '🟠', '🔴', '⚪']);
-  assert.deepEqual(row('claude-sonnet-5-5'), ['🟦', '🟩', '🟨', '🟧', '🟥', '⬜']);
-  assert.deepEqual(row('claude-haiku-4-5'), row('claude-sonnet-5-5'), 'Haiku is a square too');
-  assert.deepEqual(row('claude-fable-5-1'), ['💙', '💚', '💛', '🧡', '❤️', '🤍']);
-  assert.deepEqual(row('gpt-5-codex'), row('claude-opus-5-5'), 'a model the price table lacks is a circle');
-  assert.deepEqual(row('something-unreadable'), row('claude-opus-5-5'));
-  assert.deepEqual(row('claude-opus-5-5[1m]'), row('claude-opus-5-5'), 'a long-context id is the same tier');
+  const levels = (model: string) => E.map((e) => effortGlyph(model, e)?.level);
+  assert.deepEqual(levels('claude-opus-5-5'), ['low', 'medium', 'high', 'xhigh', 'max', 'unknown']);
+  assert.equal(effortGlyph('claude-opus-5-5', 'high')?.shape, 'circle');
+  assert.equal(effortGlyph('claude-sonnet-5-5', 'high')?.shape, 'square');
+  assert.equal(effortGlyph('claude-haiku-4-5', 'high')?.shape, 'square', 'Haiku is a square too');
+  assert.equal(effortGlyph('claude-fable-5-1', 'high')?.shape, 'diamond');
+  assert.equal(effortGlyph('gpt-5-codex', 'high')?.shape, 'circle', 'a model the price table lacks is a circle');
+  assert.equal(effortGlyph('something-unreadable', 'high')?.shape, 'circle');
+  assert.equal(effortGlyph('claude-opus-5-5[1m]', 'high')?.shape, 'circle', 'a long-context id is the same tier');
   assert.equal(effortGlyph(null, 'high'), null, 'no model, no glyph');
   assert.equal(effortGlyph('<synthetic>', 'high'), null, 'a turn no model made, no glyph');
-  assert.equal(effortGlyph('claude-opus-5-5', ' High '), '🟡', 'case and padding ignored');
-  assert.equal(effortGlyph('claude-opus-5-5', 'turbo'), '⚪', 'an effort the table lacks is unknown');
-  assert.equal(effortGlyph('gpt-6-astra', 'ultra'), '❤️', "Codex's ultra is max");
-  assert.equal(effortGlyph('claude-opus-5-5', undefined), '⚪');
+  assert.equal(effortGlyph('claude-opus-5-5', ' High ')?.level, 'high', 'case and padding ignored');
+  assert.equal(effortGlyph('claude-opus-5-5', 'turbo')?.level, 'unknown', 'an effort the table lacks is unknown');
+  assert.equal(effortGlyph('gpt-6-astra', 'ultra')?.level, 'max', "Codex's ultra is max");
+  assert.equal(effortGlyph('claude-opus-5-5', undefined)?.level, 'unknown');
+});
+
+test('the page draws every shape and every effort', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', '..', 'media', 'view.css'), 'utf8');
+  for (const c of ['circle', 'square', 'diamond', 'low', 'medium', 'high', 'xhigh', 'max', 'unknown']) {
+    assert.ok(css.includes(`.tier.${c}`), c);
+  }
 });
 
 test('the shape is the list price, so a model sits with what costs the same', () => {
@@ -174,12 +177,12 @@ test('the shape is the list price, so a model sits with what costs the same', ()
   same('gpt-6-luna', 'claude-haiku-5-5');
   same('gemini-3.8-flash', 'claude-sonnet-5-5');
   same('gemini-3.1-pro-preview', 'claude-sonnet-5-5');
-  assert.equal(glyphShape('claude-fable-5-1'), 'heart');
+  assert.equal(glyphShape('claude-fable-5-1'), 'diamond');
   assert.equal(glyphShape('claude-opus-5-5'), 'circle');
   assert.equal(glyphShape('claude-sonnet-5-5'), 'square');
   assert.equal(listPrice('gemini-4-argon'), 20, 'the standing price, not the launch one');
   assert.equal(listPrice('something-unreadable'), null);
-  assert.ok(HEART_FROM > CIRCLE_FROM);
+  assert.ok(DIAMOND_FROM > CIRCLE_FROM);
 });
 
 test('a Gemini id carries its effort; no other id does', () => {
