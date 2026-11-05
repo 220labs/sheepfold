@@ -49,28 +49,28 @@ Each row's icon is the mark of the model the session runs, drawn by its state:
 | done | in colour, fainter still |
 
 Claude, GPT and Gemini sessions wear their makers' marks, in their colour in every state; any
-other model a chip. The row starts with one emoji that tells the tier and the effort apart
-(`🟡 3m`), for every model. Its **shape** is the model's tier by list price per million output
-tokens, the one scale all three vendors share, and its **colour** the session's effort:
+other model a chip. After the title each row draws one small shape, for every model. Its **shape**
+is the model's tier by list price per million output tokens, the one scale all three vendors
+share, and its **colour** the session's effort:
 
 | Shape | List price | Today |
 | --- | --- | --- |
-| Heart | $40 and up | Fable, GPT Astra |
+| Diamond | $40 and up | Fable, GPT Astra |
 | Circle | $20 to $39 | Opus, Gemini Argon; a model the table does not know |
 | Square | under $20 | Sonnet, Haiku, GPT Sol, Terra and Luna, Gemini Flash and Pro |
 
-| Effort | Circle | Square | Heart |
-| --- | --- | --- | --- |
-| low | 🔵 | 🟦 | 💙 |
-| medium | 🟢 | 🟩 | 💚 |
-| high | 🟡 | 🟨 | 💛 |
-| xhigh | 🟠 | 🟧 | 🧡 |
-| max | 🔴 | 🟥 | ❤️ |
-| unknown | ⚪ | ⬜ | 🤍 |
+| Effort | Colour |
+| --- | --- |
+| low | blue |
+| medium | green |
+| high | yellow |
+| xhigh | orange |
+| max | red |
+| unknown | hollow |
 
 Effort comes from the spacesheep CLI if it says, from the model's id (Antigravity reports
 `gemini-4-argon-medium`), else from the end of the session's Claude Code transcript or Codex
-rollout on this machine, so most sessions on another machine are white. A row with no model has
+rollout on this machine, so most sessions on another machine are hollow. A row with no model has
 no glyph; the hover gives the model and the effort. `sheepfold.modelStyle` chooses `glyph` (the
 default), `name` (`Opus 5.5 · 3m`) or `none`. The Claude and Gemini marks are Simple Icons' (CC0
 data), the OpenAI one lobehub's (MIT); all remain their owners' trademarks and only name the model.
@@ -265,7 +265,7 @@ Local rows say `no transcript`, since no transcript exists for them.
 | `sheepfold.claudeConfigDir` | empty | Claude Code's config directory (where transcripts live). Empty: the `CLAUDE_CONFIG_DIR` entry of the Claude Code setting `claudeCode.environmentVariables`, else the environment variable, else `~/.claude`. |
 | `sheepfold.resume` | `false` | Offer to resume sessions from other folders (new window) or machines (Remote-SSH). Off: clicks only navigate. |
 | `sheepfold.nudges` | `true` | Status-bar nudge for 15 seconds when a session starts needing you or finishes. |
-| `sheepfold.modelStyle` | `glyph` | How a row says its model: `glyph` (one emoji, `🟡 3m`, for every model), `name` (`Opus 5.5 · 3m`) or `none`. The icon is the model's mark either way. |
+| `sheepfold.modelStyle` | `glyph` | How a row says its model: `glyph` (one drawn shape, for every model), `name` (`Opus 5.5 · 3m`) or `none`. The icon is the model's mark either way. |
 | `sheepfold.showModel` | `true` | Deprecated: use `sheepfold.modelStyle`. `false` still means `none` while that is unset. |
 | `sheepfold.machineLabels` | `{}` | A short label per machine for rows: `{ "server": "🖥️" }`. Without one, two characters of its name (`myDesk` is `mD`). |
 | `sheepfold.remotes` | `{}` | Machines reachable over SSH: `{ "<machine>": { "sshHost": "...", "home": "..." } }`. |

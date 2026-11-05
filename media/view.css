@@ -88,6 +88,28 @@ body.vscode-dark .mark.light, body.vscode-high-contrast:not(.vscode-high-contras
   color: var(--vscode-descriptionForeground);
   font-size: .9em;
 }
+/* The model's glyph: the shape is its price tier, the colour the session's effort. */
+.tier {
+  --effort: var(--vscode-descriptionForeground);
+  flex: none;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  margin-left: .5em;
+  background: var(--effort);
+}
+.tier + .desc { margin-left: .4em; }
+.tier.circle { border-radius: 50%; }
+.tier.square { border-radius: 2px; }
+.tier.diamond { width: 9px; height: 9px; margin-left: calc(.5em + 1px); margin-right: 1px; border-radius: 1px; transform: rotate(45deg); }
+.tier.low { --effort: #3b82f6; }
+.tier.medium { --effort: #22a55b; }
+.tier.high { --effort: #eab308; }
+.tier.xhigh { --effort: #f97316; }
+.tier.max { --effort: #e5484d; }
+/* Unknown is hollow: a colour would claim something, and white vanishes on a light theme. */
+.tier.unknown { background: none; border: 1.5px solid var(--effort); }
+
 .found { flex: none; margin-left: auto; padding-left: .5em; color: var(--vscode-descriptionForeground); font-size: .85em; }
 
 .welcome { padding: 8px 20px; line-height: 1.4; }

@@ -11,11 +11,12 @@
 - The spacesheep view is a webview now, under its old id, so layouts stay: a tree view can hold
   neither an input nor a hover past its label. The activity-bar badge moved to a hidden tree view,
   and still shows in a window that never opened the view.
-- **GPT and Gemini get the glyph.** Every model's row starts with the emoji; no name crowds it.
-  The shape is now the model's tier by list price per million output tokens: a heart from $40
+- **GPT and Gemini get the glyph.** Every model's row carries it, and no name crowds the row. It
+  is drawn now, not an emoji, and follows the title. The shape is the model's tier by list price
+  per million output tokens: a diamond (the heart until now) from $40
   (Fable and GPT Astra, $50), a circle from $20 (Opus 5.5 and Gemini 4 Argon, $20 from 2026-12-01),
   a square below (Sonnet and GPT Sol $10, GPT Terra $5, Gemini Flash, Haiku and GPT Luna $0.50).
-  Prices as of 2026-11-04, from Anthropic's, Google's and OpenAI's pricing pages. Effort reads from a Gemini id's level and from Codex's rollouts; Codex's `ultra` is red.
+  Prices as of 2026-11-04, from Anthropic's, Google's and OpenAI's pricing pages. Effort reads from a Gemini id's level and from Codex's rollouts; Codex's `ultra` is red, an unknown effort hollow.
 - **Marks.** An idle or finished mark keeps its colour, dimmed: in plain ink, Claude's burst was the
   Sheepfold logo at 16 px. GPT sessions wear OpenAI's mark instead of a hexagon, any other model a
   chip instead of a ring, and an Antigravity session with no model yet the Gemini mark.

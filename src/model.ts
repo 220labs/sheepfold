@@ -1,7 +1,7 @@
 // Pure logic for Sheepfold: parsing the CLI's output, grouping, sorting, local/remote and URL
 // building. Never imports `vscode`, so `node --test` covers it without an editor.
 
-import { effortGlyph, effortInModel, modelName } from './marks';
+import { effortInModel, modelName } from './marks';
 
 export type State = 'needs_you' | 'working' | 'idle' | 'done';
 
@@ -802,7 +802,7 @@ function modelField(model: string | null): string | null {
   return name && name !== model ? `${name} (${model})` : model;
 }
 
-/** How a row starts: the model's glyph (effort-coloured), its name, or neither. */
+/** How a row says its model: the drawn glyph (effort-coloured), its name, or neither. */
 export type ModelStyle = 'glyph' | 'name' | 'none';
 
 /**
@@ -817,9 +817,9 @@ export function resolveModelStyle(modelStyle: { explicit: unknown; effective: un
 
 /**
  * `3m`, then the openability hint: `3m ↗ app`, `3m ⇄ mD`, `3m no transcript`.
- * Without a classification, only a remote machine is hinted (the v0.1 form). With a `style`, the
- * model leads: `🟡 3m ↗ app` (shape: price tier, colour: effort) or `Opus 5.5 · 3m ↗ app` (the mark
- * says the family; the name says the tier). `label` shortens a machine's name (see `machineLabeler`).
+ * Without a classification, only a remote machine is hinted (the v0.1 form). With the `name` style
+ * the model leads: `Opus 5.5 · 3m ↗ app` (the mark says the family; the name says the tier). The
+ * `glyph` style adds no text: the row draws the glyph before this. `label` shortens a machine's name (see `machineLabeler`).
  */
 export function sessionDescription(
   s: Session,
@@ -832,10 +832,9 @@ export function sessionDescription(
 ): string {
   const t = relativeTime(s.lastAt, now);
   const hint = c ? openHint(c, s, label) : !local && s.machine ? `⇄ ${label(s.machine)}` : '';
-  // Every model gets the glyph: a name on the row is too long, and the hover gives it.
-  const glyph = style === 'glyph';
-  const lead = glyph ? effortGlyph(s.model, s.effort) : style === true || style === 'name' ? modelName(s.model) : null;
-  const parts = [lead ? (glyph ? `${lead} ${t}` : `${lead} · ${t}`) : t];
+  // In glyph style the row draws the glyph itself (`ViewNode.glyph`): no name, the hover gives it.
+  const lead = style === true || style === 'name' ? modelName(s.model) : null;
+  const parts = [lead ? `${lead} · ${t}` : t];
   if (hint) parts.push(hint);
   // A remote row's hint already names its machine; `host` is the toggle's name for the others.
   if (host && !hint.startsWith('⇄')) parts.push(`@${label(host)}`);

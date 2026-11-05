@@ -35,7 +35,7 @@ function row(id, over) {
 
 const sessions = [
   row('demo-0001', { title: 'app: login', state: phase === 0 ? 'working' : 'needs_you', last_at: now - 1 * min, last_tool: 'Bash' }),
-  row('demo-0002', { title: 'app: checkout tests', state: 'working', last_at: now - 2 * min, last_tool: 'Edit' }),
+  row('demo-0002', { title: 'app: checkout tests', model: 'claude-fable-5-1', effort: 'xhigh', state: 'working', last_at: now - 2 * min, last_tool: 'Edit' }),
   row('demo-0003', { title: 'app: release 2.4', state: 'idle', last_at: now - 40 * min }),
   row('demo-0004', { title: 'app: release 2.4 · step 2', state: 'working', last_at: now - 3 * min, parent_id: 'demo-0003' }),
   row('demo-0005', { title: 'app: flaky retry', state: 'done', last_at: now - 3 * 60 * min }),
@@ -45,8 +45,8 @@ const sessions = [
   row('demo-0009', { title: 'app: error pages', state: 'done', last_at: now - 11 * 60 * min }),
   row('demo-0010', { title: 'api: rate limits', state: 'needs_you', last_at: now - 6 * min, cwd: '~/projects/api', repo: 'github.com/example/api', machine: 'server' }),
   row('demo-0011', { title: 'api: schema migration', state: 'idle', last_at: now - 50 * min, cwd: '~/projects/api', repo: 'github.com/example/api' }),
-  row('demo-0013', { title: 'api: pagination', source: 'codex', model: 'gpt-6-astra', state: 'working', last_at: now - 2 * min, cwd: '~/projects/api', repo: 'github.com/example/api', branch: 'feature/cursor-paging' }),
-  row('demo-0014', { title: 'api: logging', source: 'codex', model: 'gpt-6.1-sol', state: 'idle', last_at: now - 70 * min, cwd: '~/projects/api', repo: 'github.com/example/api' }),
+  row('demo-0013', { title: 'api: pagination', source: 'codex', model: 'gpt-6-astra', effort: 'high', state: 'working', last_at: now - 2 * min, cwd: '~/projects/api', repo: 'github.com/example/api', branch: 'feature/cursor-paging' }),
+  row('demo-0014', { title: 'api: logging', source: 'codex', model: 'gpt-6.1-sol', effort: 'max', state: 'idle', last_at: now - 70 * min, cwd: '~/projects/api', repo: 'github.com/example/api' }),
   row('demo-0015', { title: 'site: hero copy', source: 'antigravity', model: 'gemini-4-argon-medium', state: 'working', last_at: now - 5 * min, cwd: '~/projects/site', repo: 'github.com/example/site' }),
   row('demo-0016', { title: 'site: footer', source: 'antigravity', model: 'gemini-4-argon-high', state: 'idle', last_at: now - 90 * min, cwd: '~/projects/site', repo: 'github.com/example/site', digest: JSON.stringify({ emoji: '🧭', about: 'Footer links and the legal line', last: 'Asked whether to keep the sitemap link', ask: 'tidy the footer', done: 'links sorted', prs: [12], turns: 4, at: now, model: 'x', transcript_hash: 'abc' }), agent_version: '2.1.0', account: 'demo-account' }),
   row('demo-0017', { title: 'site: nav', source: 'antigravity', model: 'qwen3-coder', state: 'done', last_at: now - 200 * min, cwd: '~/projects/site', repo: 'github.com/example/site' }),

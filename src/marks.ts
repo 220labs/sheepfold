@@ -92,22 +92,19 @@ export function modelName(model: string | null): string | null {
   return model;
 }
 
-/** A tier's shape in the effort glyph: a heart, a circle or a square, by list price. */
-export type GlyphShape = 'circle' | 'square' | 'heart';
+/** A tier's shape in the row's glyph: a diamond, a circle or a square, by list price. */
+export type GlyphShape = 'circle' | 'square' | 'diamond';
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'unknown';
 
 /**
- * The one table behind a row's glyph (`sheepfold.modelStyle: glyph`): the shape says the tier, the
- * colour says the effort. Retune here: one table, nothing else names an emoji.
+ * A row's glyph (`sheepfold.modelStyle: glyph`): the shape says the tier, the colour says the
+ * effort. `media/view.css` draws it. Drawn rather than an emoji since 0.10.0: emoji have a blue and
+ * an orange diamond and no other colour, and the three shapes should read as one family.
  */
-export const EFFORT_GLYPHS: Record<EffortLevel, Record<GlyphShape, string>> = {
-  low: { circle: '🔵', square: '🟦', heart: '💙' },
-  medium: { circle: '🟢', square: '🟩', heart: '💚' },
-  high: { circle: '🟡', square: '🟨', heart: '💛' },
-  xhigh: { circle: '🟠', square: '🟧', heart: '🧡' },
-  max: { circle: '🔴', square: '🟥', heart: '❤️' },
-  unknown: { circle: '⚪', square: '⬜', heart: '🤍' },
-};
+export interface Glyph {
+  shape: GlyphShape;
+  level: EffortLevel;
+}
 
 /**
  * List price in USD per million output tokens, the one scale all three vendors share: "top model"
@@ -130,8 +127,8 @@ export const LIST_PRICES: ReadonlyArray<readonly [RegExp, number]> = [
   [/gemini.*flash/, 7.5],
 ];
 
-/** At or above these list prices a model is a heart, then a circle; below, a square. */
-export const HEART_FROM = 40;
+/** At or above these list prices a model is a diamond, then a circle; below, a square. */
+export const DIAMOND_FROM = 40;
 export const CIRCLE_FROM = 20;
 
 /** A model's list price (see `LIST_PRICES`), null when the table does not know it. */
@@ -145,7 +142,7 @@ export function listPrice(model: string | null): number | null {
 export function glyphShape(model: string | null): GlyphShape {
   const price = listPrice(model);
   if (price === null) return 'circle';
-  return price >= HEART_FROM ? 'heart' : price >= CIRCLE_FROM ? 'circle' : 'square';
+  return price >= DIAMOND_FROM ? 'diamond' : price >= CIRCLE_FROM ? 'circle' : 'square';
 }
 
 /** An effort word as the table keys it; anything unreadable is `unknown`. */
@@ -158,13 +155,13 @@ export function effortLevel(effort: string | null | undefined): EffortLevel {
 }
 
 /**
- * One emoji for a session row: shape = the model's price tier, colour = the session's effort.
- * `🟡` is Opus or Argon at high effort, `🟨` Sonnet or Sol, `💛` Fable or Astra. No model at all,
- * no glyph (null).
+ * A session row's glyph: shape = the model's price tier, colour = the session's effort. A yellow
+ * circle is Opus or Argon at high effort, a yellow square Sonnet or Sol, a yellow diamond Fable or
+ * Astra. No model at all, no glyph (null).
  */
-export function effortGlyph(model: string | null, effort: string | null | undefined): string | null {
+export function effortGlyph(model: string | null, effort: string | null | undefined): Glyph | null {
   if (!realModel(model)) return null;
-  return EFFORT_GLYPHS[effortLevel(effort)][glyphShape(model)];
+  return { shape: glyphShape(model), level: effortLevel(effort) };
 }
 
 /**
