@@ -50,6 +50,8 @@ const sessions = [
   row('demo-0015', { title: 'site: hero copy', source: 'antigravity', model: 'gemini-4-argon-medium', state: 'working', last_at: now - 5 * min, cwd: '~/projects/site', repo: 'github.com/example/site' }),
   row('demo-0016', { title: 'site: footer', source: 'antigravity', model: 'gemini-4-argon-high', state: 'idle', last_at: now - 90 * min, cwd: '~/projects/site', repo: 'github.com/example/site', digest: JSON.stringify({ emoji: '🧭', about: 'Footer links and the legal line', last: 'Asked whether to keep the sitemap link', ask: 'tidy the footer', done: 'links sorted', prs: [12], turns: 4, at: now, model: 'x', transcript_hash: 'abc' }), agent_version: '2.1.0', account: 'demo-account' }),
   row('demo-0017', { title: 'site: nav', source: 'antigravity', model: 'qwen3-coder', state: 'done', last_at: now - 200 * min, cwd: '~/projects/site', repo: 'github.com/example/site' }),
+  row('demo-0018', { title: null, source: 'codex', model: 'gpt-6.1-sol', effort: 'high', state: 'working', turns: 0, last_tool: 'Bash', last_at: now - 1 * min, cwd: '~/projects/api/.claude/worktrees/retry-budget', repo: 'github.com/example/api', machine: 'server' }),
+  row('demo-0019', { title: '# AGENTS.md instructions for ~/projects/api…', first_ask: '# AGENTS.md instructions for ~/projects/api…', source: 'codex', model: 'gpt-6-astra', state: 'done', turns: 1, last_at: now - 8 * min, cwd: '~/projects/api/.claude/worktrees/retry-review', repo: 'github.com/example/api' }),
   row('demo-0012', { title: 'docs: changelog', state: phase === 2 ? 'done' : 'working', last_at: now - 4 * min, cwd: '~/projects/docs', repo: 'github.com/example/docs' }),
 ];
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { groupSessions, parseSessions, searchFields, Session, tooltipFields } from '../model';
+import { classify, clickHint, ClassifyContext, excludeEmpty, groupSessions, openHint, parseSessions, searchFields, Session, sessionLabel, tooltipFields } from '../model';
 import { findMatch, parseQuery } from '../search';
 import { buildNodes, RowParts, ViewNode, welcomeFor } from '../view';
 
@@ -119,6 +119,55 @@ test('a pattern can anchor on the raw model id, and a query reaches the label', 
   const fields = searchFields(s, 'from the transcript');
   assert.equal(findMatch(parseQuery('/^gemini-4.*high$/'), fields), 'Model');
   assert.equal(findMatch(parseQuery('transcript'), fields), 'Title');
+});
+
+const CTX: ClassifyContext = {
+  local: false,
+  folders: [],
+  home: '/h',
+  transcript: () => ({ found: false, hasUser: false, firstUser: null }),
+  dirExists: () => false,
+};
+// A headless Codex run as the CLI reports it while it works.
+const RUN: Partial<Session> = { source: 'codex', model: 'gpt-6.1-sol', title: null, turns: 0, state: 'working', lastTool: 'Bash', cwd: '/work/app/.claude/worktrees/retry-budget' };
+
+test('a headless run that reports no turns and no title is not empty', () => {
+  assert.equal(classify(mk('a', RUN), CTX).kind, 'remote');
+  assert.equal(classify(mk('a', { ...RUN, lastTool: null }), CTX).kind, 'remote', 'working says it ran');
+  assert.equal(classify(mk('a', { ...RUN, stale: true }), CTX).kind, 'remote', 'gone quiet, it still ran');
+  assert.equal(classify(mk('a', { ...RUN, state: 'idle', lastTool: 'Bash' }), CTX).kind, 'remote');
+  const shown = groupSessions([mk('a', RUN)], { ...opts, exclude: excludeEmpty(new Map([['a', classify(mk('a', RUN), CTX)]]), false) });
+  assert.equal(shown.length, 1, 'and the list keeps it');
+});
+
+test('a session that never did anything is still empty', () => {
+  assert.equal(classify(mk('a', { title: null, turns: 0, state: 'done' }), CTX).kind, 'empty');
+  assert.equal(classify(mk('a', { title: null, turns: 0, state: 'idle' }), { ...CTX, local: true }).kind, 'empty');
+  assert.equal(classify(mk('a', { title: null, turns: 0, state: 'working' }), CTX).kind, 'empty', 'a Claude Code window never prompted');
+  assert.equal(classify(mk('a', { ...RUN, state: 'done', lastTool: null }), CTX).kind, 'empty', 'a Codex row with nothing to show');
+});
+
+test('another agent on this machine: no missing transcript, and a click goes to spacesheep', () => {
+  const c = classify(mk('a', RUN), { ...CTX, local: true });
+  assert.equal(c.kind, 'otherAgent');
+  assert.equal(openHint(c, mk('a', RUN)), '');
+  assert.equal(clickHint(c, mk('a', RUN), false), 'Click: show on spacesheep (Claude Code cannot open a codex session).');
+  assert.equal(classify(mk('a'), { ...CTX, local: true }).kind, 'noTranscript', "Claude Code's own rows are as before");
+});
+
+test('a remote Codex row offers no SSH resume: Claude Code would open it blank', () => {
+  const c = classify(mk('a', RUN), CTX);
+  assert.equal(clickHint(c, mk('a', RUN), true), 'Click: show on spacesheep.');
+  assert.match(clickHint(classify(mk('a'), CTX), mk('a'), true), /over SSH/);
+});
+
+test('a row is named for what it says, then its worktree, then its id', () => {
+  const boiler = '# AGENTS.md instructions for /work/app';
+  assert.equal(sessionLabel(mk('abcdefghij', RUN)), 'retry-budget');
+  assert.equal(sessionLabel(mk('abcdefghij', { ...RUN, title: boiler, firstAsk: boiler })), 'retry-budget');
+  assert.equal(sessionLabel(mk('abcdefghij', { ...RUN, title: boiler, firstAsk: 'fix the retry' })), 'fix the retry');
+  assert.equal(sessionLabel(mk('abcdefghij', { title: null, cwd: '/tmp/x' })), 'abcdefgh');
+  assert.equal(sessionLabel(mk('abcdefghij', { title: 'Mine', cwd: '/work/.claude/worktrees/w' })), 'Mine');
 });
 
 test('the view says what is wrong instead of rows', () => {
