@@ -557,15 +557,27 @@ export function oneLine(text: string, max = 60): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+/** What an agent injects as its first message: Codex's opens with the project's AGENTS.md, not the ask. */
+const INJECTED_ASK = /^#\s*AGENTS\.md instructions/i;
+
+/** `<root>/.claude/worktrees/<name>[/...]` → `<name>`, else null. */
+function worktreeName(cwd: string | null): string | null {
+  return cwd ? (/[\\/]\.claude[\\/]worktrees[\\/]([^\\/]+)/.exec(cwd)?.[1] ?? null) : null;
+}
+
 /**
  * Title, else the first ask, else (local rows) the first real user message of the transcript,
- * else the first 8 characters of the id.
+ * else the worktree it runs in, else the first 8 characters of the id. Injected boilerplate is no
+ * title: a run's worktree says more than the start of a file every run begins with.
  */
 export function sessionLabel(s: Session, transcriptFirstUser?: string | null): string {
-  if (s.title) return s.title;
-  if (s.firstAsk) return s.firstAsk.slice(0, 60);
+  const said = (text: string | null): string | null => (text && !INJECTED_ASK.test(text) ? text : null);
+  const title = said(s.title);
+  if (title) return title;
+  const ask = said(s.firstAsk);
+  if (ask) return ask.slice(0, 60);
   const t = transcriptFirstUser ? oneLine(transcriptFirstUser) : '';
-  return t || s.sessionId.slice(0, 8);
+  return t || worktreeName(s.cwd) || s.sessionId.slice(0, 8);
 }
 
 /**
@@ -912,7 +924,7 @@ export function machineLabeler(machines: ReadonlyArray<string | null>, overrides
 // ---------------------------------------------------------------------------------------------
 // Openability: can a click on this row open something, and what.
 
-export type Openability = 'here' | 'otherFolder' | 'remote' | 'empty' | 'noTranscript' | 'sdk';
+export type Openability = 'here' | 'otherFolder' | 'remote' | 'empty' | 'noTranscript' | 'sdk' | 'otherAgent';
 
 /**
  * Entrypoints of sessions run through an Agent SDK. Claude Code's session list leaves these out
@@ -980,11 +992,30 @@ function result(kind: Openability, extra: Partial<Classification> = {}): Classif
   return { kind, cwdGone: false, folder: null, firstUser: null, dispatched: false, ...extra };
 }
 
+/** Whether Claude Code can open a session: not Codex's or Antigravity's. A row naming no source may be. */
+export function claudeCanOpen(s: Pick<Session, 'source'>): boolean {
+  return !s.source || s.source === 'claude-code';
+}
+
+/**
+ * Whether another agent's session ran, for a row with no turns and no name. A headless Codex run
+ * reports just that while it works, and every such run was hidden as empty until 0.10.0: for
+ * these a tool call or a live state is the evidence; a stale row keeps the state it last had.
+ * Claude Code's rows stay out of this: it counts turns, and a window opened and never prompted
+ * can read `working` with none.
+ */
+function otherAgentRan(s: Session): boolean {
+  return !claudeCanOpen(s) && (Boolean(s.lastTool) || s.state === 'working' || s.state === 'needs_you');
+}
+
 /**
  * Decide what a click on a row can do. Order matters:
- *  1. Nothing to show or open: no turns, no title, no first ask → `empty` (any machine).
+ *  1. Nothing to show or open: no turns, no title, no first ask, and not another agent's run
+ *     (`otherAgentRan`) → `empty` (any machine).
  *  2. Another machine → `remote`.
- *  3. This machine, by the transcript:
+ *  3. Another agent's session here (Codex, Antigravity) → `otherAgent`: its transcript is not
+ *     Claude Code's to find or open.
+ *  4. This machine, by the transcript:
  *     none → `noTranscript` (or `empty` when the row has no title, ask or turns either);
  *     no user message → `empty`;
  *     run through an SDK (`SDK_ENTRYPOINTS`) → `sdk`, wherever its cwd is;
@@ -1002,8 +1033,9 @@ export function classify(s: Session, ctx: ClassifyContext): Classification {
 
 function classifyOpen(s: Session, ctx: ClassifyContext, seenEntrypoint: (e: string | null) => void): Classification {
   const named = Boolean(s.title || s.firstAsk);
-  if (s.turns === 0 && !named) return result('empty');
+  if (s.turns === 0 && !named && !otherAgentRan(s)) return result('empty');
   if (!ctx.local) return result('remote');
+  if (!claudeCanOpen(s)) return result('otherAgent');
 
   const t = ctx.transcript(s.sessionId, s.cwd ? expandHome(s.cwd, ctx.home) : null) ?? NO_TRANSCRIPT;
   seenEntrypoint(t.entrypoint ?? null);
@@ -1048,6 +1080,7 @@ export function openHint(c: Classification, s: Pick<Session, 'repo' | 'cwd' | 'm
       return c.cwdGone ? goneLabel(s) : 'no transcript';
     case 'sdk':
       return 'SDK';
+    case 'otherAgent':
     default:
       return '';
   }
@@ -1056,7 +1089,7 @@ export function openHint(c: Classification, s: Pick<Session, 'repo' | 'cwd' | 'm
 /** One line for the tooltip: what a click will do. */
 export function clickHint(
   c: Classification,
-  s: Pick<Session, 'repo' | 'cwd' | 'machine'>,
+  s: Pick<Session, 'repo' | 'cwd' | 'machine' | 'source'>,
   canSsh: boolean,
   resume = true,
 ): string {
@@ -1068,7 +1101,7 @@ export function clickHint(
         ? `Click: open ${projectKey(s)} in a new window and resume there, or show on spacesheep.`
         : 'Click: show on spacesheep (the folder is not open here).';
     case 'remote':
-      return canSsh && resume
+      return canSsh && resume && claudeCanOpen(s)
         ? `Click: open on ${s.machine} over SSH and resume there, or show on spacesheep.`
         : 'Click: show on spacesheep.';
     case 'noTranscript':
@@ -1077,6 +1110,8 @@ export function clickHint(
         : "Click: show on spacesheep (the transcript isn't on this machine).";
     case 'sdk':
       return 'Click: show on spacesheep (it ran through the SDK, and Claude Code cannot open SDK sessions).';
+    case 'otherAgent':
+      return `Click: show on spacesheep (Claude Code cannot open a ${s.source} session).`;
     case 'empty':
       return 'This session never got a prompt; nothing to open.';
   }

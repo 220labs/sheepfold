@@ -17,6 +17,12 @@
   (Fable and GPT Astra, $50), a circle from $20 (Opus 5.5 and Gemini 4 Argon, $20 from 2026-12-01),
   a square below (Sonnet and GPT Sol $10, GPT Terra $5, Gemini Flash, Haiku and GPT Luna $0.50).
   Prices as of 2026-11-04, from Anthropic's, Google's and OpenAI's pricing pages. Effort reads from a Gemini id's level and from Codex's rollouts; Codex's `ultra` is red, an unknown effort hollow.
+- **Headless Codex runs show.** A run reports no turns and no title while it works, so every one
+  was hidden as "never got a prompt"; for agents other than Claude Code, a tool call or a live
+  state now says it ran. Such a row is
+  named for its worktree, and Codex's injected `# AGENTS.md instructions…` is no longer taken for a
+  title. A Codex or Antigravity row on this machine no longer claims its transcript is missing, and
+  a click shows it on spacesheep.
 - **Marks.** An idle or finished mark keeps its colour, dimmed: in plain ink, Claude's burst was the
   Sheepfold logo at 16 px. GPT sessions wear OpenAI's mark instead of a hexagon, any other model a
   chip instead of a ring, and an Antigravity session with no model yet the Gemini mark.

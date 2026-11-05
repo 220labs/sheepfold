@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import {
   offersSshResume,
+  claudeCanOpen,
   Classification,
   Group,
   PendingOpen,
@@ -904,7 +905,7 @@ async function openInNewWindow(s: Session, c: Classification): Promise<void> {
     await openFolderAndResume(s, vscode.Uri.file(folder), vscode.Uri.file(folder).fsPath, null);
     return;
   }
-  if (c.kind === 'noTranscript' || c.kind === 'sdk') await openSession(s, c);
+  if (c.kind === 'noTranscript' || c.kind === 'sdk' || c.kind === 'otherAgent') await openSession(s, c);
   else void vscode.window.showInformationMessage('This session never got a prompt — nothing to open.');
 }
 
@@ -933,7 +934,7 @@ async function openSession(s: Session, c: Classification): Promise<void> {
       return;
     }
     case 'remote': {
-      if (!resumeEnabled() || !remoteFor(s) || !offersSshResume(c)) {
+      if (!resumeEnabled() || !remoteFor(s) || !offersSshResume(c) || !claudeCanOpen(s)) {
         await showOnSpacesheep(s); // one option is not a choice
         return;
       }
@@ -955,6 +956,7 @@ async function openSession(s: Session, c: Classification): Promise<void> {
       await showOnSpacesheep(s);
       return;
     case 'sdk':
+    case 'otherAgent':
       // Claude Code would open a blank session for it (see SDK_ENTRYPOINTS); its page shows it.
       await showOnSpacesheep(s);
       return;
