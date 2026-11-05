@@ -16,8 +16,8 @@
   is drawn now, not an emoji, and follows the title. The shape is the model's tier by list price
   per million output tokens: a diamond (the heart until now) from $40
   (Fable and GPT Astra, $50), a circle from $20 (Opus 5.5 and Gemini 4 Argon, $20 from 2026-12-01),
-  a square below (Sonnet and GPT Sol $10, GPT Terra $5, Gemini Flash, Haiku and GPT Luna $0.50).
-  Prices as of 2026-11-04, from Anthropic's, Google's and OpenAI's pricing pages. Effort reads from a Gemini id's level and from Codex's rollouts; Codex's `ultra` is red, an unknown effort hollow.
+  a square below (Sonnet and GPT Sol $10, GPT Terra $5, Gemini Flash $7.50, Haiku and GPT Luna $0.50).
+  Prices as of 2026-11-04, from Anthropic's and Google's pricing pages; OpenAI's from secondary sources, GPT-6.1 Sol assumed to price as GPT-6 Sol. Effort reads from a Gemini id's level and from Codex's rollouts; Codex's `ultra` is red, an unknown effort hollow.
 - **Headless Codex runs show.** A run reports no turns and no title while it works, so every one
   was hidden as "never got a prompt"; for agents other than Claude Code, a tool call or a live
   state now says it ran. Such a row is

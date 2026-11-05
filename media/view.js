@@ -88,6 +88,8 @@
     });
     for (const id of drawn.keys()) if (!keep.has(id)) drawn.delete(id);
     const focused = document.activeElement;
+    // A row redrawn with newer words is a new element: focus follows its id, not the old one.
+    const focusedId = focused && focused.classList && focused.classList.contains('row') ? focused.dataset.id : null;
     // Only what moved is touched: re-attaching a row would restart its mark's animation.
     let at = list.firstElementChild;
     for (const row of rows) {
@@ -100,6 +102,10 @@
       at = next;
     }
     if (focused && focused !== document.activeElement && focused.isConnected) focused.focus();
+    else if (focusedId && !focused.isConnected) {
+      const again = drawn.get(focusedId);
+      if (again) again.element.focus();
+    }
   }
 
   function welcome(w) {
@@ -120,6 +126,8 @@
   }
 
   function toggle(n) {
+    // A search opens every row it shows; a collapse saved now would only surface once it is cleared.
+    if (searching) return;
     changed.set(n.id, !isOpen(n));
     remember();
     render();
@@ -170,7 +178,7 @@
     } else if (e.key === 'Enter') {
       // The one row found, or the first: a search that lands is one key from the session.
       const first = list.querySelector('.row.session');
-      if (first) activate(first, false);
+      if (first && searching) activate(first, false);
     } else if (e.key === 'Escape' && search.value) {
       search.value = '';
       sendQuery();
@@ -191,6 +199,8 @@
   let showMs = 1500;
   let showing = null;
   let showTimer;
+  // The row whose wait is running: crossing its own spans must not restart the wait.
+  let pending = null;
 
   function fillHover(h, matched) {
     hover.replaceChildren();
@@ -238,15 +248,18 @@
     clearTimeout(showTimer);
     hover.hidden = true;
     showing = null;
+    pending = null;
   }
 
   list.addEventListener('mouseover', (e) => {
     const row = e.target.closest('.row');
-    if (row && row === showing) return;
+    if (row && (row === showing || row === pending)) return;
     hideHover();
     const n = row && row.node;
     if (!n || !n.hover) return;
+    pending = row;
     showTimer = setTimeout(() => {
+      pending = null;
       if (!row.isConnected) return;
       showing = row;
       fillHover(row.node.hover, row.node.matched);
@@ -275,6 +288,7 @@
     search.classList.toggle('bad', m.bad);
     line.textContent = m.line || '';
     if (m.welcome) {
+      hideHover();
       nodes = [];
       drawn.clear();
       list.replaceChildren(welcome(m.welcome));
