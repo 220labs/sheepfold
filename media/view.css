@@ -31,15 +31,67 @@ body {
 .search:focus { border-color: var(--vscode-focusBorder); }
 .search.bad { border-color: var(--vscode-inputValidation-errorBorder); }
 
-.line {
+/*
+ * The row under the search: the line on the left, the link's status on the right. It is always
+ * there, and the status keeps one width: all three words sit in one grid cell with only the
+ * current one visible, so the widest sets the slot. Nothing here moves when the state changes; a
+ * row that came and went pushed the whole list down.
+ */
+.status {
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 18px;
   padding: 0 12px 4px 20px;
   color: var(--vscode-descriptionForeground);
   line-height: 18px;
 }
-.line:empty { display: none; }
+.line { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
-.list { flex: 1; min-height: 0; overflow-y: auto; outline: none; }
+/*
+ * Signal bars in the text's own grey, no colour at all. The rows own the dots, rings, squares and
+ * diamonds, and every colour there means something: a status that borrowed one read as a small
+ * Opus at medium effort. It keeps a shape nothing else on the page has, and the word says the rest.
+ */
+.link {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 3px;
+  color: inherit;
+  background: none;
+  font: inherit;
+  font-size: .9em;
+  cursor: pointer;
+}
+.link:hover { background: var(--vscode-toolbar-hoverBackground); }
+.link:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+.link.unknown { visibility: hidden; }
+.link.offline { color: var(--vscode-foreground); }
+.bars { flex: none; fill: currentColor; }
+.bars .cut { visibility: hidden; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.link.offline .bars rect { opacity: .3; }
+.link.offline .bars .cut { visibility: visible; }
+.link.reconnecting .bars rect { animation: bars-climb 1.2s ease-in-out infinite; }
+.link.reconnecting .bars rect:nth-child(2) { animation-delay: .2s; }
+.link.reconnecting .bars rect:nth-child(3) { animation-delay: .4s; }
+@keyframes bars-climb { 0%, 100% { opacity: .25; } 40% { opacity: 1; } }
+.words { display: inline-grid; }
+.word { grid-area: 1 / 1; text-align: left; visibility: hidden; }
+.link.online .online, .link.reconnecting .reconnecting, .link.offline .offline { visibility: visible; }
+
+.listbox { flex: 1; min-height: 0; position: relative; }
+.list { height: 100%; overflow-y: auto; outline: none; transition: opacity .4s; }
+/* Rows a refresh removed, fading where they stood: over the list, out of its flow and the pointer's way. */
+.ghosts { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.ghosts .row { position: absolute; left: 0; right: 0; }
+.row.flying { position: relative; z-index: 1; background: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+.list.stale { opacity: .78; }
 
 .row {
   display: flex;
@@ -74,6 +126,52 @@ body {
 .twistie.open::before { transform: translate(0, -1px) rotate(45deg); }
 
 .mark { flex: none; width: 16px; height: 16px; margin-right: 6px; }
+/*
+ * A working mark: a move, then a rest upright, each row to its own gait (`gait` in src/marks.ts,
+ * --period and --phase from media/view.js). Every move lands on a multiple of 360 degrees, so a
+ * rest is always upright, and overshoots a little first, settling like a needle rather than
+ * stopping dead. transform only, so nothing beside it moves. A test holds both, and that each move
+ * fills at least MOVE_SHARE of its cycle, which is what bounds a rest.
+ */
+.mark.moving { animation: var(--period) linear var(--phase) infinite; transform-origin: 50% 50%; }
+.mark.moving.turn { animation-name: mark-turn; }
+.mark.moving.unturn { animation-name: mark-unturn; }
+.mark.moving.double { animation-name: mark-double; }
+.mark.moving.stutter { animation-name: mark-stutter; }
+@keyframes mark-turn {
+  0% { transform: rotate(0deg); animation-timing-function: ease-out; }
+  5% { transform: rotate(-14deg); animation-timing-function: cubic-bezier(.45, 0, .2, 1); }
+  30% { transform: rotate(374deg); animation-timing-function: ease-in-out; }
+  36% { transform: rotate(355deg); animation-timing-function: ease-in-out; }
+  40%, 100% { transform: rotate(360deg); }
+}
+@keyframes mark-unturn {
+  0% { transform: rotate(0deg); animation-timing-function: ease-out; }
+  5% { transform: rotate(14deg); animation-timing-function: cubic-bezier(.45, 0, .2, 1); }
+  30% { transform: rotate(-374deg); animation-timing-function: ease-in-out; }
+  36% { transform: rotate(-355deg); animation-timing-function: ease-in-out; }
+  40%, 100% { transform: rotate(-360deg); }
+}
+@keyframes mark-double {
+  0% { transform: rotate(0deg); animation-timing-function: cubic-bezier(.45, 0, .2, 1); }
+  36% { transform: rotate(732deg); animation-timing-function: ease-in-out; }
+  41% { transform: rotate(714deg); animation-timing-function: ease-in-out; }
+  45%, 100% { transform: rotate(720deg); }
+}
+/* Halfway round, a look back, then home. */
+@keyframes mark-stutter {
+  0% { transform: rotate(0deg); animation-timing-function: cubic-bezier(.45, 0, .2, 1); }
+  16% { transform: rotate(190deg); animation-timing-function: ease-in-out; }
+  23% { transform: rotate(170deg); animation-timing-function: cubic-bezier(.45, 0, .2, 1); }
+  38% { transform: rotate(368deg); animation-timing-function: ease-in-out; }
+  43%, 100% { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mark.moving, .link.reconnecting .bars rect { animation: none; }
+}
+/* VS Code's own `workbench.reduceMotion`. */
+body.vscode-reduce-motion .mark.moving, body.vscode-reduce-motion .link.reconnecting .bars rect { animation: none; }
+
 .glyph { flex: none; width: 16px; margin-right: 6px; text-align: center; opacity: .8; }
 body.vscode-light .mark.dark, body.vscode-high-contrast-light .mark.dark,
 body.vscode-dark .mark.light, body.vscode-high-contrast:not(.vscode-high-contrast-light) .mark.light { display: none; }
@@ -97,13 +195,16 @@ body.vscode-dark .mark.light, body.vscode-high-contrast:not(.vscode-high-contras
   height: 10px;
   margin-left: .5em;
   background: var(--effort);
+  /* Dims with the row's mark (`restOpacity`): a green glyph beside a resting GPT mark stays one green. */
+  opacity: var(--rest, 1);
 }
 .tier + .desc { margin-left: .4em; }
 .tier.circle { border-radius: 50%; }
 .tier.square { border-radius: 2px; }
 .tier.diamond { width: 9px; height: 9px; margin-left: calc(.5em + 1px); margin-right: 1px; border-radius: 1px; transform: rotate(45deg); }
 .tier.low { --effort: #3b82f6; }
-.tier.medium { --effort: #22a55b; }
+/* The same green as GPT's mark (GPT_GREEN in src/marks.ts): one green on the page. A test holds it. */
+.tier.medium { --effort: #10A37F; }
 .tier.high { --effort: #eab308; }
 .tier.xhigh { --effort: #f97316; }
 .tier.max { --effort: #e5484d; }
@@ -112,8 +213,20 @@ body.vscode-dark .mark.light, body.vscode-high-contrast:not(.vscode-high-contras
 
 .found { flex: none; margin-left: auto; padding-left: .5em; color: var(--vscode-descriptionForeground); font-size: .85em; }
 
-.welcome { padding: 8px 20px; line-height: 1.4; }
-.welcome p { margin: 0 0 10px; }
+.welcome { display: flex; flex-direction: column; align-items: center; padding: 28px 20px 12px; line-height: 1.4; text-align: center; }
+.welcome .logo { flex: none; width: 104px; height: 104px; margin-bottom: 14px; opacity: .85; }
+.welcome .logo svg { display: block; width: 100%; height: 100%; }
+.welcome .title { margin-bottom: 6px; font-size: 1.25em; font-weight: 600; }
+.welcome p { margin: 0 0 10px; max-width: 320px; }
+.welcome .detail {
+  max-width: 320px;
+  margin-bottom: 12px;
+  color: var(--vscode-descriptionForeground);
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: .85em;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 .welcome button {
   display: block;
   box-sizing: border-box;

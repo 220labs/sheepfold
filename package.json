@@ -2,7 +2,7 @@
   "name": "sheepfold",
   "displayName": "sheepfold",
   "description": "Your coding-agent sessions from spacesheep, in a VS Code sidebar, the ones that need you first. Needs spacesheep Pro.",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "publisher": "220labs",
   "license": "MIT",
   "repository": {

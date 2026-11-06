@@ -6,7 +6,8 @@
 // since a pane's body is at least 120), and show a hover across the whole row (a tree's hover
 // stops at the label: the indent, the twistie and the row's end show none).
 
-import type { Glyph } from './marks';
+import type { Failure } from './connection';
+import type { Gait, Glyph } from './marks';
 import { childLayout, dispatchedLayout, Group, groupLayout, isActive, LayoutItem, moreLabel, Session } from './model';
 
 export interface ViewHover {
@@ -30,7 +31,11 @@ export interface ViewNode {
   description: string;
   /** Drawn before the description: the model's tier and the session's effort. */
   glyph?: Glyph;
+  /** The opacity a resting row's mark is drawn at, which its glyph follows. */
+  rest?: string;
   icon: ViewIcon | null;
+  /** How a working session's mark moves; absent on a mark at rest. */
+  gait?: Gait;
   hover: ViewHover | null;
   children: ViewNode[];
   /** Whether it starts open; the webview remembers what the user changed, by `id`. */
@@ -46,7 +51,7 @@ export interface ViewNode {
 }
 
 /** What the extension knows about one session row. */
-export type RowParts = Pick<ViewNode, 'label' | 'description' | 'glyph' | 'icon' | 'hover' | 'context'>;
+export type RowParts = Pick<ViewNode, 'label' | 'description' | 'glyph' | 'rest' | 'icon' | 'gait' | 'hover' | 'context'>;
 
 export interface BuildOptions {
   row: (s: Session, g: Group, children: number) => RowParts;
@@ -105,15 +110,48 @@ function bare(id: string, kind: ViewNode['kind'], label: string): ViewNode {
 export type WelcomeAction = 'addSpacesheep' | 'addRegatta' | 'openCliSetting' | 'openSettings' | 'refresh';
 
 export interface Welcome {
+  /** The big line under the logo. */
+  title: string;
   text: string[];
+  /** The CLI's own words, small, for whoever has to fix it. */
+  detail?: string;
   actions: ReadonlyArray<{ label: string; action: WelcomeAction }>;
 }
 
+/** The error screen: only ever seen with no rows to keep, as a failure leaves any list in place. */
+function errorScreen(failure: Failure | null | undefined): Welcome {
+  const retry = { label: 'Try again', action: 'refresh' } as const;
+  const detail = failure?.reason;
+  switch (failure?.kind) {
+    case 'network':
+      return {
+        title: 'The fold is out of earshot',
+        text: ["Can't reach spacesheep right now. Sheepfold keeps trying, and your sessions come back on their own."],
+        detail,
+        actions: [retry],
+      };
+    case 'auth':
+      return {
+        title: 'The gate is shut',
+        text: ['The spacesheep CLI is not signed in. Run spacesheep login in a terminal, then try again.'],
+        actions: [retry],
+      };
+    default:
+      return {
+        title: 'Could not count the sheep',
+        text: ['The spacesheep CLI failed. Sheepfold keeps trying.'],
+        detail,
+        actions: [retry, { label: 'Open settings', action: 'openSettings' }],
+      };
+  }
+}
+
 /** What the view says instead of rows. Null when there are rows to show (or none yet). */
-export function welcomeFor(status: 'loading' | 'missing' | 'error' | 'empty' | 'ok'): Welcome | null {
+export function welcomeFor(status: 'loading' | 'missing' | 'error' | 'empty' | 'ok', failure?: Failure | null): Welcome | null {
   switch (status) {
     case 'missing':
       return {
+        title: 'No spacesheep here',
         text: [
           "Sheepfold shows your coding-agent sessions from spacesheep; the Regatta extension adds helm's board beside them. The spacesheep CLI was not found on this machine.",
           "Installed already? VS Code may not see your shell's PATH: set sheepfold.cli to its full path.",
@@ -126,17 +164,12 @@ export function welcomeFor(status: 'loading' | 'missing' | 'error' | 'empty' | '
       };
     case 'empty':
       return {
-        text: ['The fold is empty: no recent sessions. They wander in once the spacesheep CLI is signed in with session reporting on.'],
+        title: 'The fold is empty',
+        text: ['No recent sessions. They wander in once the spacesheep CLI is signed in with session reporting on.'],
         actions: [{ label: 'Refresh', action: 'refresh' }],
       };
     case 'error':
-      return {
-        text: ['Could not count the sheep: the spacesheep CLI failed. The reason is shown above.'],
-        actions: [
-          { label: 'Refresh', action: 'refresh' },
-          { label: 'Open settings', action: 'openSettings' },
-        ],
-      };
+      return errorScreen(failure);
     default:
       return null;
   }

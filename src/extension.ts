@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
+import * as path from 'node:path';
+import { Connection, readFailure } from './connection';
 import {
   offersSshResume,
   claudeCanOpen,
@@ -74,7 +76,7 @@ import {
   writePending,
   writePendingOverSsh,
 } from './local';
-import { effortGlyph, markFile, modelFamily } from './marks';
+import { effortGlyph, gait, markFile, modelFamily, restOpacity } from './marks';
 import { HelmNote, LinkHost, REGATTA_ID, RegattaLink } from './regattaLink';
 import { Query, findMatch, isSearching, parseQuery, resultLine } from './search';
 import { RowParts, ViewHover, ViewIcon, ViewNode, WelcomeAction, buildNodes, welcomeFor } from './view';
@@ -142,7 +144,8 @@ function runCli(cli: string, args: readonly string[] = ['sessions', 'list', '--l
           if (missingProgram(err as NodeJS.ErrnoException, String(stderr), win)) {
             reject(new CliMissingError(`spacesheep CLI not found (${cli}). Set sheepfold.cli to its full path.`));
           } else {
-            reject(new Error(firstLine(String(stderr)) || err.message));
+            // Whole, for `readFailure`: a timeout's stderr is empty and only `killed` says what happened.
+            reject(Object.assign(new Error(firstLine(String(stderr)) || err.message), { exit: err.code, killed: err.killed }));
           }
           return;
         }
@@ -194,15 +197,20 @@ class SessionsProvider implements vscode.WebviewViewProvider {
   /** The line over the list when nothing is searched for. */
   line: string | null = null;
   private wantsSearchFocus = false;
-  error: string | null = null;
+  /** How the link to spacesheep is doing; a failed run lands here and leaves the rows alone. */
+  readonly connection = new Connection();
   /** The last run failed because the CLI is not installed (and no run has worked since). */
   missing = false;
   loaded = false;
+  private savedAt = 0;
+  private restoreTried = false;
 
   constructor(
     private readonly state: vscode.Memento,
     private readonly extensionUri: vscode.Uri,
     private readonly run: (action: WelcomeAction) => void,
+    /** The last good list, so a window opened offline still has rows to click. */
+    private readonly lastList: string,
   ) {}
 
   get visible(): boolean {
@@ -348,14 +356,18 @@ class SessionsProvider implements vscode.WebviewViewProvider {
     return [...searchFields(s, this.label(s), thisMachine(), this.now), ...(note ? ([['Helm', `${note.word} ${note.line}`]] as const) : [])];
   }
 
-  /** Send the page what it should show. Nothing listens until the view was first shown. */
-  post(): void {
+  /**
+   * Send the page what it should show. Nothing listens until the view was first shown. `smooth`
+   * is for a refresh, the one change nobody asked for: what the user does lands at once.
+   */
+  post(smooth = false): void {
     const view = this.view;
     if (!view) return;
     const searching = isSearching(this.query);
     // 'empty' counts the unfiltered list; a search reaches the rows it hides, so its hits still show.
-    const quiet = this.status === 'ok' || this.status === 'loading' || (searching && this.status === 'empty');
-    const welcome = quiet ? null : welcomeFor(this.status);
+    const quiet =
+      this.status === 'ok' || this.status === 'loading' || (searching && this.sessions.length > 0) || (searching && this.status === 'empty');
+    const welcome = quiet ? null : welcomeFor(this.status, this.connection.failure);
     const nodes: ViewNode[] = welcome
       ? []
       : buildNodes(searching ? this.found : this.groups, {
@@ -367,63 +379,117 @@ class SessionsProvider implements vscode.WebviewViewProvider {
       nodes,
       searching,
       bad: this.query.kind === 'bad',
-      // An error's text wins over the count: its welcome says the reason is shown above.
-      line: (this.status === 'error' ? undefined : resultLine(this.query, this.hits.size, this.sessions.length, this.more)) ?? this.line,
+      // The error screen says it all; nothing goes over it.
+      line: welcome && this.status === 'error' ? null : (resultLine(this.query, this.hits.size, this.sessions.length, this.more) ?? this.line),
       welcome,
+      smooth,
+      link: this.missing ? 'unknown' : this.connection.link,
+      linkTitle: this.missing ? '' : this.connection.title,
+      stale: this.connection.stale,
       hoverDelay: vscode.workspace.getConfiguration('workbench').get<number>('hover.delay'),
     });
   }
 
   async refresh(): Promise<void> {
     try {
-      const parsed = parseSessions(await runCli(settings().get<string>('cli', 'spacesheep')));
-      this.now = parsed.now ?? Date.now();
-      this.more = parsed.more;
-      this.index.setConfigDir(claudeConfigDir());
-      readCli();
-      const { hostname, localMachines } = localOptions();
-      const home = os.homedir();
-      const folders = workspacePaths();
-      const dispatchedPattern = compileDispatchedPattern(settings().get<string>('dispatchedTitlePattern', ''));
-      this.sessions = parsed.sessions;
-      this.parents = this.links.read();
-      this.nudge = this.loaded && !this.error ? nudgeFor(this.previous, parsed.sessions) : null;
-      this.previous = stateMap(parsed.sessions);
-      this.classes = new Map();
-      for (const s of parsed.sessions) {
-        const here = isLocal(s.machine, hostname, localMachines, cliMachine);
-        // Effort: the CLI's, the model id's, else the newest turn of a transcript on this
-        // machine (Claude Code's or Codex's); a remote session's stays unknown.
-        if (!s.effort && here) {
-          s.effort =
-            s.source === 'codex'
-              ? this.codex.effort(s.sessionId, s.startedAt)
-              : this.index.effort(s.sessionId, s.cwd ? expandHome(s.cwd, home) : null);
-        }
-        this.classes.set(
-          s.sessionId,
-          classify(s, {
-            local: here,
-            folders,
-            home,
-            transcript: (id, cwd) => this.index.info(id, cwd),
-            dirExists,
-            dispatchedPattern,
-          }),
-        );
-      }
-      this.error = null;
+      const out = await runCli(settings().get<string>('cli', 'spacesheep'));
+      this.apply(parseSessions(out));
+      this.connection.succeeded(Date.now());
       this.missing = false;
+      this.save(out);
     } catch (e) {
-      this.sessions = [];
-      this.classes = new Map();
       this.nudge = null;
-      this.error = e instanceof Error ? e.message : String(e);
-      this.missing = e instanceof CliMissingError;
+      if (e instanceof CliMissingError) {
+        // Nothing will ever refresh these rows, and the page must say how to fix that. Not a
+        // failure of the link: there is no link to speak of.
+        this.sessions = [];
+        this.classes = new Map();
+        this.missing = true;
+      } else {
+        this.missing = false;
+        this.noteFailure(e);
+        // Only a window no run has answered: an answer, even an empty one, is newer than the copy.
+        // Never signed out: the copy may be another account's.
+        if (!this.connection.everConnected && !this.restoreTried && this.connection.failure?.kind !== 'auth') this.restore();
+      }
     }
     this.loaded = true;
     // Not posted here: the caller sets the line from this run first, then posts once.
     this.rebuild(false);
+  }
+
+  /** A failed run changes what the link says and nothing else: the rows stay as they were. */
+  private noteFailure(e: unknown): void {
+    const { message, exit, killed } = e as Error & { exit?: number | string | null; killed?: boolean };
+    const was = this.connection.link;
+    this.connection.failed(readFailure(message ?? String(e), exit, killed), Date.now());
+    if (this.connection.link !== was) log?.warn(`link: ${this.connection.link} (${this.connection.failure?.reason})`);
+  }
+
+  private apply(parsed: ReturnType<typeof parseSessions>): void {
+    this.now = parsed.now ?? Date.now();
+    this.more = parsed.more;
+    this.index.setConfigDir(claudeConfigDir());
+    readCli();
+    const { hostname, localMachines } = localOptions();
+    const home = os.homedir();
+    const folders = workspacePaths();
+    const dispatchedPattern = compileDispatchedPattern(settings().get<string>('dispatchedTitlePattern', ''));
+    this.sessions = parsed.sessions;
+    this.parents = this.links.read();
+    // `previous` outlives a failure, so what changed across one still nudges; a copy's states are old.
+    this.nudge = this.loaded && !this.connection.fromCopy ? nudgeFor(this.previous, parsed.sessions) : null;
+    this.previous = stateMap(parsed.sessions);
+    this.classes = new Map();
+    for (const s of parsed.sessions) {
+      const here = isLocal(s.machine, hostname, localMachines, cliMachine);
+      // Effort: the CLI's, the model id's, else the newest turn of a transcript on this
+      // machine (Claude Code's or Codex's); a remote session's stays unknown.
+      if (!s.effort && here) {
+        s.effort =
+          s.source === 'codex'
+            ? this.codex.effort(s.sessionId, s.startedAt)
+            : this.index.effort(s.sessionId, s.cwd ? expandHome(s.cwd, home) : null);
+      }
+      this.classes.set(
+        s.sessionId,
+        classify(s, {
+          local: here,
+          folders,
+          home,
+          transcript: (id, cwd) => this.index.info(id, cwd),
+          dirExists,
+          dispatchedPattern,
+        }),
+      );
+    }
+  }
+
+  /** Keep the CLI's answer for `restore`, once a minute at most; a lost copy costs nothing. */
+  private save(out: string): void {
+    const now = Date.now();
+    if (now - this.savedAt < 60_000) return;
+    this.savedAt = now;
+    // Every window writes it: a rename means none reads half of another's.
+    const temp = `${this.lastList}.${process.pid}`;
+    void fs.promises
+      .mkdir(path.dirname(this.lastList), { recursive: true })
+      .then(() => fs.promises.writeFile(temp, out, { mode: 0o600 }))
+      .then(() => fs.promises.rename(temp, this.lastList))
+      .catch((e: unknown) => log?.info(`last list not saved: ${e instanceof Error ? e.message : String(e)}`));
+  }
+
+  /** A window opened with no link: the last good list, dated as such, beats an error screen. */
+  private restore(): void {
+    this.restoreTried = true;
+    try {
+      const parsed = parseSessions(fs.readFileSync(this.lastList, 'utf8'));
+      this.apply(parsed);
+      this.nudge = null;
+      this.connection.restored(parsed.now ?? fs.statSync(this.lastList).mtimeMs);
+    } catch {
+      // None yet, or unreadable: the error screen is the honest answer.
+    }
   }
 
   sessionById(id: string): Session | undefined {
@@ -445,7 +511,10 @@ class SessionsProvider implements vscode.WebviewViewProvider {
   get status(): 'loading' | 'missing' | 'error' | 'empty' | 'ok' {
     if (!this.loaded) return 'loading';
     if (this.missing) return 'missing';
-    if (this.error) return 'error';
+    // No rows and no answer: "empty" would be a claim about sessions nobody could ask about.
+    if (this.groups.length === 0 && this.connection.noticed) return 'error';
+    // A blip at startup stays blank rather than flash the error screen.
+    if (this.sessions.length === 0 && this.connection.failing && !this.connection.everConnected) return 'loading';
     return this.groups.length === 0 ? 'empty' : 'ok';
   }
 
@@ -459,6 +528,7 @@ class SessionsProvider implements vscode.WebviewViewProvider {
     return {
       label: sessionLabel(s, c?.firstUser),
       glyph: (style === 'glyph' && effortGlyph(s.model, s.effort)) || undefined,
+      rest: restOpacity(iconState(s)),
       description: [
         sessionDescription(
           s,
@@ -474,6 +544,8 @@ class SessionsProvider implements vscode.WebviewViewProvider {
         .filter(Boolean)
         .join(' · '),
       icon: viewIcon(s, webview),
+      // A saved list's "working" may be days old: the mark says so by holding still.
+      gait: iconState(s) === 'working' && !this.connection.fromCopy ? gait(s.sessionId) : undefined,
       hover: hoverFor(s, c, thisMachine(), this.now, kids, note),
       context: {
         webviewSection: 'session',
@@ -491,15 +563,19 @@ function pageHtml(webview: vscode.Webview, media: vscode.Uri): string {
   const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'view.css'));
   const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'view.js'));
   const src = webview.cspSource;
+  // In the page rather than an <img>, so it takes the theme's ink, and rather than a CSS mask, which
+  // loads with CORS from an origin that is not the page's.
+  const logo = fs.readFileSync(vscode.Uri.joinPath(media, 'sheepfold.svg').fsPath, 'utf8');
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${src}; style-src ${src}; script-src ${src};">
 <link rel="stylesheet" href="${css}"></head>
 <body>
 <div class="bar"><input id="search" class="search" type="text" spellcheck="false" placeholder="Search sessions, or /pattern/" title="Search every field of a session: title, id, branch, folder, model, machine…"></div>
-<div id="line" class="line"></div>
-<div id="list" class="list" role="tree" data-vscode-context='{"preventDefaultContextMenuItems":true}'></div>
+<div class="status"><span id="line" class="line"></span><button id="link" class="link unknown" type="button"><svg class="bars" viewBox="0 0 13 11" width="13" height="11"><rect x="0" y="7" width="3" height="4" rx=".6"/><rect x="5" y="4" width="3" height="7" rx=".6"/><rect x="10" y="0" width="3" height="11" rx=".6"/><line class="cut" x1="0.5" y1="10.5" x2="12.5" y2="0.5"/></svg><span class="words"><span class="word online">Online</span><span class="word reconnecting">Reconnecting</span><span class="word offline">Offline</span></span></button></div>
+<div class="listbox"><div id="list" class="list" role="tree" data-vscode-context='{"preventDefaultContextMenuItems":true}'></div><div id="ghosts" class="ghosts"></div></div>
 <div id="hover" class="hover" role="tooltip" hidden></div>
+<template id="logo">${logo}</template>
 <script src="${js}"></script>
 </body></html>`;
 }
@@ -522,7 +598,9 @@ function iconFor(s: Session): vscode.TreeItem['iconPath'] {
 function viewIcon(s: Session, webview: vscode.Webview): ViewIcon | null {
   if (!marksDir) return null;
   const family = modelFamily(s.model, s.source);
-  const look = iconState(s);
+  // A working mark's motion is the page's (media/view.css), each row to its own gait.
+  const state = iconState(s);
+  const look = state === 'working' ? 'still' : state;
   const uri = (theme: 'light' | 'dark') => webview.asWebviewUri(vscode.Uri.joinPath(marksDir!, markFile(family, look, theme))).toString();
   return { light: uri('light'), dark: uri('dark') };
 }
@@ -1023,7 +1101,7 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
     else if (action === 'openCliSetting') void open('sheepfold.cli');
     else if (action === 'openSettings') void open('sheepfold');
     else void vscode.commands.executeCommand('sheepfold.refresh');
-  });
+  }, path.join(context.globalStorageUri.fsPath, 'last-sessions.json'));
   sessions = provider;
   // A webview view exists only once it was first shown, and the badge must work before that: a
   // never-shown view is the usual case in a window on other work. So the badge lives on a tree
@@ -1073,9 +1151,9 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
     const { needsYou } = tally(groups);
     const tip = badgeTooltip(needsYou);
     badgeView.badge = tip ? { value: needsYou, tooltip: tip } : undefined;
-    // A missing CLI is the welcome's to say, not the line above the list.
-    provider.line = (provider.missing ? null : provider.error) ?? quietLine(groups);
-    provider.post();
+    // Rows gone stale must not go on saying all is quiet.
+    provider.line = (groups.length ? provider.connection.staleLine(Date.now()) : null) ?? quietLine(groups);
+    provider.post(true);
     if (provider.nudge && settings().get<boolean>('nudges', true)) showNudge(provider.nudge);
     sessionsChanged.fire();
   };
@@ -1093,7 +1171,7 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
   const schedule = () => {
     clearTimeout(timer);
     timer = undefined;
-    const seconds = refreshDelaySeconds(settings().get<unknown>('refreshSeconds', 20), provider.visible);
+    const seconds = provider.connection.retrySeconds(refreshDelaySeconds(settings().get<unknown>('refreshSeconds', 20), provider.visible));
     timer = setTimeout(async () => {
       await refresh();
       schedule();
