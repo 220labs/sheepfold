@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.11.0
+
+- **A lost connection no longer takes the list with it.** A failed refresh used to empty the view,
+  so one dropped request swapped the rows for an error and the next good one swapped them back.
+  The rows now stay, in place and clickable, and a window opened with no connection shows the last
+  good list. One failure shows nothing and is retried in 3 seconds; retries then come at 5 and 10
+  seconds before the normal interval.
+- **A connection status** under the search bar says Online, Reconnecting or Offline beside signal bars
+  in the text's grey, in a slot of one width, in a row that is always there, so no state moves the
+  view. Hover for the reason, click to retry. Offline, the rows dim a little and the row says when the list was last heard.
+- **An error screen of its own**, for when there are no rows to keep: the big Sheepfold logo and
+  words that fit the failure (no connection, not signed in, or the CLI failing), with the CLI's own
+  words in small print. The other empty views wear the logo too.
+- **Working marks take turns.** A mark makes a move and then rests upright, and each session has a
+  gait of its own: a turn, a turn the other way, a double turn, or a turn with a look back, each
+  settling like a needle, at its own pace. No rest outlasts three seconds, so a working mark is
+  always caught moving. Reduced motion stops them. Regatta's board gets the rest, in one rhythm: a
+  tree icon is a plain image.
+- **A refresh glides.** Rows slide to their new places, new ones fade in, gone ones fade out, and a
+  changed mark fades to its new look. What you do yourself, a search or a click, still lands at once,
+  and reduced motion turns it off.
+- **A session that needs you keeps its full-size mark.** It used to shrink to 83% with an amber dot.
+  The dot is now the blue Claude Code gives a session waiting on you, and a gap is cut round it.
+- **One green.** Medium effort's glyph now wears the same green as GPT's mark, and every glyph dims
+  with its row's mark, so a resting GPT row is one green too.
+
 ## 0.10.0
 
 - **Search.** A bar over the list filters it as you type: words in any order, or `/a pattern/`,

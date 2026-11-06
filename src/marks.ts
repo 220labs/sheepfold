@@ -19,7 +19,12 @@ export type Family = 'claude' | 'gemini' | 'gpt' | 'other';
 export type Theme = 'light' | 'dark';
 
 export const FAMILIES: readonly Family[] = ['claude', 'gemini', 'gpt', 'other'];
-export const LOOKS: readonly State[] = ['working', 'needs_you', 'idle', 'done'];
+/**
+ * A row's state, or `still`: the working mark with no motion of its own, which the spacesheep view
+ * turns itself (`gait`). `working` turns inside the file, for what draws a mark as a plain image.
+ */
+export type Look = State | 'still';
+export const LOOKS: readonly Look[] = ['working', 'still', 'needs_you', 'idle', 'done'];
 export const THEMES: readonly Theme[] = ['light', 'dark'];
 
 const FAMILY_NAME: Record<Family, string> = { claude: 'Claude', gemini: 'Gemini', gpt: 'GPT', other: 'Model' };
@@ -168,8 +173,49 @@ export function effortGlyph(model: string | null, effort: string | null | undefi
  * A mark's file under media/marks/; `look` is the row's `iconState`. One folder per family, so a
  * file's name is the look and theme alone.
  */
-export function markFile(family: Family, look: State, theme: Theme): string {
+export function markFile(family: Family, look: Look, theme: Theme): string {
   return `${family}/${look}-${theme}.svg`;
+}
+
+/** The ways a working mark can move; `media/view.css` draws each as `@keyframes mark-<move>`. */
+export type Move = 'turn' | 'unturn' | 'double' | 'stutter';
+export const MOVES: readonly Move[] = ['turn', 'unturn', 'double', 'stutter'];
+
+/**
+ * How one session's mark moves in the spacesheep view: a move, then a rest upright, for ever.
+ * Every session has its own, so a list of working marks never starts or stops as one: they differ
+ * in move, in period (which drifts them apart) and in where the cycle started.
+ */
+export interface Gait {
+  move: Move;
+  periodMs: number;
+  /** Where in the cycle this session sits at the clock's zero. */
+  offsetMs: number;
+}
+
+// The shortest and longest cycle, and the least of one a move may fill. Together they bound a rest
+// under three seconds: at rest a working mark differs from an idle one only by its colour, so a
+// glance of a few seconds must always catch it moving. A test reads view.css and holds the bound.
+export const GAIT_MIN_MS = 3200;
+export const GAIT_MAX_MS = 4800;
+export const MOVE_SHARE = 0.4;
+
+/** FNV-1a: the same id gives the same gait in every window and after every reload. */
+function hash(text: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+/** A session's gait: fixed by its id, so a refresh never changes how a mark moves. */
+export function gait(sessionId: string): Gait {
+  const h = hash(sessionId);
+  const steps = (GAIT_MAX_MS - GAIT_MIN_MS) / 100;
+  const periodMs = GAIT_MIN_MS + (Math.floor(h / MOVES.length) % (steps + 1)) * 100;
+  return { move: MOVES[h % MOVES.length], periodMs, offsetMs: hash(`${sessionId}:phase`) % periodMs };
 }
 
 /** The tooltip's words for a mark: `Claude · Opus 5.5`, or the family alone. */
@@ -192,8 +238,10 @@ const OPENAI_PATH =
 const CHIP_PATH =
   'M9 2v2H7a3 3 0 0 0-3 3v2H2v2h2v2H2v2h2v2a3 3 0 0 0 3 3h2v2h2v-2h2v2h2v-2h2a3 3 0 0 0 3-3v-2h2v-2h-2v-2h2V9h-2V7a3 3 0 0 0-3-3h-2V2h-2v2h-2V2Zm-2 4h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Zm2.5 3.5v5h5v-5Z';
 
-// VS Code's own colours for the default themes: editorWarning.foreground, and the blue of a link.
-const WARN: Record<Theme, string> = { light: '#BF8803', dark: '#CCA700' };
+// The needs-you dot: the blue Claude Code's own session list gives a session waiting on you
+// (`--app-status-pending`, 2.1.314), so the two sidebars agree. One value reads on both themes.
+const NEEDS_YOU = '#3B82F6';
+// VS Code's own blue of a link, for the default themes.
 const OTHER: Record<Theme, string> = { light: '#007ACC', dark: '#3794FF' };
 const CLAUDE_ORANGE = '#D97757';
 const GPT_GREEN = '#10A37F';
@@ -202,6 +250,14 @@ const GPT_GREEN = '#10A37F';
 // its colour still says whose it is on either theme.
 const IDLE_OPACITY = '.72';
 const DONE_OPACITY = '.42';
+
+/**
+ * How far a row's state dims its mark, for whatever sits beside it: the effort glyph wears the same,
+ * or a resting GPT mark and a medium glyph are two greens from one hex. Undefined at full strength.
+ */
+export function restOpacity(look: State): string | undefined {
+  return look === 'idle' ? IDLE_OPACITY : look === 'done' ? DONE_OPACITY : undefined;
+}
 
 const GLYPHS: Record<Family, string> = { claude: CLAUDE_PATH, gemini: GEMINI_PATH, gpt: OPENAI_PATH, other: CHIP_PATH };
 
@@ -227,19 +283,26 @@ function brand(family: Family, theme: Theme): { paint: string; defs: string } {
 }
 
 /** One mark as an SVG file's text. */
-export function markSvg(family: Family, look: State, theme: Theme): string {
+export function markSvg(family: Family, look: Look, theme: Theme): string {
   const open = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24">';
   const { paint, defs } = brand(family, theme);
   let body: string;
   switch (look) {
     case 'working':
-      // One turn every 2.4 s. SMIL rather than CSS: it runs in an SVG drawn as an image, which is
-      // how VS Code draws a tree icon, and needs no style block.
-      body = `${defs}<g>${glyph(family, paint)}<animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="2.4s" repeatCount="indefinite"/></g>`;
+      // One turn, then a rest upright. SMIL rather than CSS: it runs in an SVG drawn as an image,
+      // which is how VS Code draws a tree icon (Regatta's board, through `sessionIcon`), and needs
+      // no style block. A file has one rhythm, so only the spacesheep view gives each row its own.
+      body = `${defs}<g>${glyph(family, paint)}<animateTransform attributeName="transform" type="rotate" values="0 12 12;360 12 12;360 12 12" keyTimes="0;.4;1" calcMode="spline" keySplines=".45 0 .2 1;0 0 1 1" dur="3.6s" repeatCount="indefinite"/></g>`;
+      break;
+    case 'still':
+      body = `${defs}${glyph(family, paint)}`;
       break;
     case 'needs_you':
-      // The mark held still, a little smaller, with the theme's warning dot where it can be seen.
-      body = `${defs}<g transform="translate(0 4) scale(.83)">${glyph(family, paint)}</g><circle cx="19.6" cy="4.4" r="4.4" fill="${WARN[theme]}"/>`;
+      // The mark held still at full size, with the dot over its corner; the mask cuts a gap round
+      // the dot so it reads against the mark's own colour. Never shrunk to make room: a test holds it.
+      body =
+        `${defs}<mask id="d"><rect width="24" height="24" fill="#fff"/><circle cx="19.6" cy="4.4" r="5.9" fill="#000"/></mask>` +
+        `<g mask="url(#d)">${glyph(family, paint)}</g><circle cx="19.6" cy="4.4" r="4.4" fill="${NEEDS_YOU}"/>`;
       break;
     case 'idle':
       body = `${defs}<g opacity="${IDLE_OPACITY}">${glyph(family, paint)}</g>`;

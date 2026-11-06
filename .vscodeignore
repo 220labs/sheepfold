@@ -3,6 +3,7 @@
 !out/model.js
 !out/local.js
 !out/marks.js
+!out/connection.js
 !out/regattaLink.js
 !out/search.js
 !out/view.js

@@ -44,7 +44,7 @@ Each row's icon is the mark of the model the session runs, drawn by its state:
 | State | The mark |
 | --- | --- |
 | working | in colour, turning |
-| needs you | in colour, still, with a warning dot |
+| needs you | in colour, still, with a blue dot |
 | idle (or stale) | in colour, dimmed |
 | done | in colour, fainter still |
 

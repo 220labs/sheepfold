@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { CIRCLE_FROM, DIAMOND_FROM, FAMILIES, LOOKS, THEMES, allMarks, effortGlyph, effortInModel, glyphShape, listPrice, markFile, markSvg, markTitle, modelFamily, modelName } from '../marks';
+import { CIRCLE_FROM, DIAMOND_FROM, FAMILIES, LOOKS, THEMES, allMarks, restOpacity, effortGlyph, effortInModel, glyphShape, listPrice, markFile, markSvg, markTitle, modelFamily, modelName } from '../marks';
 import { parseSessions, resolveModelStyle, sessionDescription, tooltipFields, Session } from '../model';
 
 test('modelFamily: by model id, then by source', () => {
@@ -66,6 +66,25 @@ test('every mark: an SVG with a 24-unit box; only working turns, only needs_you 
       }
     }
   }
+});
+
+test('a mark that needs you stays full size: the dot cuts a gap instead of shrinking it', () => {
+  for (const f of FAMILIES) {
+    for (const t of THEMES) {
+      const svg = markSvg(f, 'needs_you', t);
+      assert.doesNotMatch(svg, /scale\(/, `${f} ${t}`);
+      assert.ok(svg.includes('<g mask="url(#d)">'), `${f} ${t}`);
+      assert.ok(svg.includes('fill="#3B82F6"'), `${f} ${t}`);
+    }
+  }
+});
+
+test('a row dims its glyph exactly as far as its mark, and only a resting row dims', () => {
+  for (const look of ['idle', 'done'] as const) {
+    assert.ok(markSvg('gpt', look, 'dark').includes(`<g opacity="${restOpacity(look)}">`), look);
+  }
+  assert.equal(restOpacity('working'), undefined);
+  assert.equal(restOpacity('needs_you'), undefined);
 });
 
 test('no mark is ever drawn in plain ink: a white Claude burst is the sheepfold logo at 16 px', () => {
