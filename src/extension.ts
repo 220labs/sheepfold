@@ -16,7 +16,7 @@ import {
   sameFolder,
   Nudge,
   Session,
-  State,
+  Seen,
   badgeTooltip,
   classify,
   claudeCodeUri,
@@ -52,7 +52,8 @@ import {
   quietLine,
   resumeWithRetry,
   samePending,
-  stateMap,
+  rememberStates,
+  waitingOnly,
   tally,
   projectKey,
   resolveConfigDir,
@@ -77,6 +78,7 @@ import {
   writePendingOverSsh,
 } from './local';
 import { effortGlyph, gait, markFile, modelFamily, restOpacity } from './marks';
+import { KeptPage, SourceFailure, plainArgs, readPages } from './pages';
 import { HelmNote, LinkHost, REGATTA_ID, RegattaLink } from './regattaLink';
 import { Query, findMatch, isSearching, parseQuery, resultLine } from './search';
 import { RowParts, ViewHover, ViewIcon, ViewNode, WelcomeAction, buildNodes, welcomeFor } from './view';
@@ -126,7 +128,7 @@ function workspacePaths(): string[] {
   return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
 }
 
-function runCli(cli: string, args: readonly string[] = ['sessions', 'list', '--limit', '100'], timeout = 20_000): Promise<string> {
+function runCli(cli: string, args: readonly string[] = plainArgs(), timeout = 20_000): Promise<string> {
   const program = expandHome(cli, os.homedir());
   // On Windows an npm-installed CLI is a .cmd shim, which Node runs only through a shell: one
   // command line, the program quoted (an args array beside `shell` is deprecated, DEP0190). The
@@ -177,9 +179,9 @@ class SessionsProvider implements vscode.WebviewViewProvider {
   private readonly codex = new CodexEfforts(codexSessionsDir(process.env, os.homedir()));
   private readonly links = new ChildLinks(childLinksDir(os.homedir()));
   private parents = new Map<string, string>();
-  // The state each row showed at the last good refresh; empty until the first, so the first
-  // load nudges nothing.
-  private previous = new Map<string, State>();
+  // The state each row showed when last seen, kept a day for rows that drop out of a refresh
+  // (rememberStates); empty until the first good refresh, so the first load nudges nothing.
+  private previous = new Map<string, Seen>();
   /** What changed at the last refresh, for the status-bar nudge. */
   nudge: Nudge | null = null;
   // Scopes whose cap the user lifted; in memory only.
@@ -194,6 +196,12 @@ class SessionsProvider implements vscode.WebviewViewProvider {
   private hits = new Map<string, string>();
   /** The list stops at the CLI's limit: more sessions exist than were searched. */
   private more = false;
+  /** The extra sources (src/pages.ts) whose last read failed, with why. */
+  private sourceFailures = new Map<string, string>();
+  /** Each extra source's last good page, standing in while its own call fails. */
+  private readonly sourcePages = new Map<string, KeptPage>();
+  /** The CLI those pages came from: another one may be another account's. */
+  private sourcesCli: string | null = null;
   /** The line over the list when nothing is searched for. */
   line: string | null = null;
   private wantsSearchFocus = false;
@@ -392,7 +400,14 @@ class SessionsProvider implements vscode.WebviewViewProvider {
 
   async refresh(): Promise<void> {
     try {
-      const out = await runCli(settings().get<string>('cli', 'spacesheep'));
+      const cli = settings().get<string>('cli', 'spacesheep');
+      // The plain page and one short page per non-Claude harness, at once (src/pages.ts).
+      if (cli !== this.sourcesCli) {
+        this.sourcePages.clear();
+        this.sourcesCli = cli;
+      }
+      const { text: out, failures } = await readPages((args, timeout) => runCli(cli, args, timeout), this.sourcePages);
+      this.noteSourceFailures(failures);
       this.apply(parseSessions(out));
       this.connection.succeeded(Date.now());
       this.missing = false;
@@ -404,10 +419,13 @@ class SessionsProvider implements vscode.WebviewViewProvider {
         // failure of the link: there is no link to speak of.
         this.sessions = [];
         this.classes = new Map();
+        this.sourcePages.clear();
         this.missing = true;
       } else {
         this.missing = false;
         this.noteFailure(e);
+        // Signed out: whoever signs in next may be someone else, whose list must not hold these.
+        if (this.connection.failure?.kind === 'auth') this.sourcePages.clear();
         // Only a window no run has answered: an answer, even an empty one, is newer than the copy.
         // Never signed out: the copy may be another account's.
         if (!this.connection.everConnected && !this.restoreTried && this.connection.failure?.kind !== 'auth') this.restore();
@@ -416,6 +434,16 @@ class SessionsProvider implements vscode.WebviewViewProvider {
     this.loaded = true;
     // Not posted here: the caller sets the line from this run first, then posts once.
     this.rebuild(false);
+  }
+
+  /** An extra source that failed, logged when what it means changes rather than on every poll. */
+  private noteSourceFailures(failures: readonly SourceFailure[]): void {
+    const now = new Map(
+      failures.map((f) => [f.source, `not read (${f.message}); ${f.kept ? 'its last rows stay a few minutes' : 'its rows beyond the main list are out until it answers'}`]),
+    );
+    for (const [source, line] of now) if (this.sourceFailures.get(source) !== line) log?.warn(`source ${source}: ${line}`);
+    for (const source of this.sourceFailures.keys()) if (!now.has(source)) log?.info(`source ${source}: read again`);
+    this.sourceFailures = now;
   }
 
   /** A failed run changes what the link says and nothing else: the rows stay as they were. */
@@ -439,7 +467,8 @@ class SessionsProvider implements vscode.WebviewViewProvider {
     this.parents = this.links.read();
     // `previous` outlives a failure, so what changed across one still nudges; a copy's states are old.
     this.nudge = this.loaded && !this.connection.fromCopy ? nudgeFor(this.previous, parsed.sessions) : null;
-    this.previous = stateMap(parsed.sessions);
+    // Rows missing from this refresh are remembered for a day of their own age (rememberStates).
+    this.previous = rememberStates(this.previous, parsed.sessions, this.now - 24 * 60 * 60 * 1000);
     this.classes = new Map();
     for (const s of parsed.sessions) {
       const here = isLocal(s.machine, hostname, localMachines, cliMachine);
@@ -486,6 +515,9 @@ class SessionsProvider implements vscode.WebviewViewProvider {
       const parsed = parseSessions(fs.readFileSync(this.lastList, 'utf8'));
       this.apply(parsed);
       this.nudge = null;
+      // A copy's states are old: trusted only to say a row was already waiting, so a row the
+      // first live run lacks cannot later "finish" from a state hours old (rememberStates).
+      this.previous = waitingOnly(this.previous);
       this.connection.restored(parsed.now ?? fs.statSync(this.lastList).mtimeMs);
     } catch {
       // None yet, or unreadable: the error screen is the honest answer.

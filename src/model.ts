@@ -473,16 +473,22 @@ export interface Nudge {
   sessions: Session[];
 }
 
+/** What `nudgeFor` remembers of a row: the state it showed and when it last moved. */
+export interface Seen {
+  state: State;
+  lastAt: number;
+}
+
 /**
  * Sessions that just started needing you, or just finished, since the previous refresh. Only
  * a row seen before with another state counts: the first load nudges nothing, and a row that
  * was already waiting does not nudge again. Needing you wins over finishing.
  */
-export function nudgeFor(previous: ReadonlyMap<string, State>, sessions: readonly Session[]): Nudge | null {
+export function nudgeFor(previous: ReadonlyMap<string, Seen>, sessions: readonly Session[]): Nudge | null {
   const needs: Session[] = [];
   const finished: Session[] = [];
   for (const s of sessions) {
-    const before = previous.get(s.sessionId);
+    const before = previous.get(s.sessionId)?.state;
     const now = iconState(s);
     if (before === undefined) {
       // New since the last refresh and already waiting (a step that hit a prompt within one
@@ -500,8 +506,26 @@ export function nudgeFor(previous: ReadonlyMap<string, State>, sessions: readonl
 }
 
 /** The state each row shows, for the next `nudgeFor`. */
-export function stateMap(sessions: readonly Session[]): Map<string, State> {
-  return new Map(sessions.map((s) => [s.sessionId, iconState(s)]));
+export function stateMap(sessions: readonly Session[]): Map<string, Seen> {
+  return new Map(sessions.map((s) => [s.sessionId, { state: iconState(s), lastAt: s.lastAt }]));
+}
+
+/**
+ * `stateMap` of this refresh, plus what `previous` knew of rows missing from it whose last move
+ * is after `cutoff`. An extra source's page (src/pages.ts) can drop a row for a refresh or more
+ * (a read that failed with no kept page, or a kept page past its five minutes); remembered, it
+ * comes back as seen, so one already waiting does not nudge again and one that changed while
+ * away still does. A missing row is forgotten once its own last move is older than `cutoff`.
+ */
+export function rememberStates(previous: ReadonlyMap<string, Seen>, sessions: readonly Session[], cutoff: number): Map<string, Seen> {
+  const next = stateMap(sessions);
+  for (const [id, seen] of previous) if (!next.has(id) && seen.lastAt >= cutoff) next.set(id, seen);
+  return next;
+}
+
+/** The rows of `seen` already waiting: all a restored copy is trusted to say (see `restore`). */
+export function waitingOnly(seen: ReadonlyMap<string, Seen>): Map<string, Seen> {
+  return new Map([...seen].filter(([, s]) => s.state === 'needs_you'));
 }
 
 /** The status-bar text of a nudge (codicon syntax); `label` names a session. */

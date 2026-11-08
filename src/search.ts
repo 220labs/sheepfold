@@ -59,6 +59,8 @@ export function findMatch(q: Query, fields: readonly Field[]): string | null {
 export function resultLine(q: Query, found: number, searched: number, more: boolean): string | null {
   if (q.kind === 'bad') return `Not a pattern yet: ${q.message}`;
   if (!isSearching(q)) return null;
-  const of = more ? `the newest ${searched}` : `${searched}`;
+  // Not "the newest N" once more exist: the list is the newest 100 plus a few of each other
+  // harness (src/pages.ts), so the newest 101st session may be one nobody read.
+  const of = more ? `${searched} recent sessions` : `${searched}`;
   return found === 0 ? `No session among ${of} matches.` : `${found} of ${of}`;
 }

@@ -15,7 +15,9 @@ import {
   quietLine,
   refreshDelaySeconds,
   rootOf,
+  rememberStates,
   stateMap,
+  waitingOnly,
   tally,
 } from '../model';
 import { ChildLinks, childLinksDir, parseChildLink } from '../local';
@@ -161,6 +163,21 @@ test('nudgeFor: only changes since a seen state; needing you wins over finishing
   assert.equal(nudgeFor(before, [mk('a', { state: 'idle' })]), null, 'working to idle is not finishing');
   assert.equal(nudgeFor(before, [mk('c', { state: 'needs_you' })]), null, 'still waiting: no second nudge');
   assert.equal(nudgeFor(stateMap([mk('a', { state: 'working', stale: true })]), [mk('a', { state: 'needs_you' })])?.kind, 'needsYou');
+  // A row that leaves the list (an extra source's page failing) is remembered, by its own age.
+  const waiting = mk('codex-old', { state: 'needs_you', lastAt: NOW - 300 * MIN });
+  const working = mk('w', { state: 'working', lastAt: NOW - 300 * MIN });
+  const seen = stateMap([mk('a', { state: 'working' }), waiting, working]);
+  const away = rememberStates(seen, [mk('a', { state: 'working' })], NOW - 24 * 60 * MIN);
+  assert.deepEqual([...away.keys()].sort(), ['a', 'codex-old', 'w'], 'rows missing from a refresh are kept');
+  assert.equal(nudgeFor(away, [mk('a', { state: 'working' }), waiting]), null, 'back on the list, still waiting: no nudge');
+  assert.equal(nudgeFor(away, [mk('w', { state: 'needs_you', lastAt: NOW - 300 * MIN })])?.kind, 'needsYou', 'changed while away: nudges');
+  assert.deepEqual(nudgeFor(away, [mk('new', { state: 'needs_you', lastAt: NOW - 10 * MIN })])?.sessions.map((x) => x.sessionId), ['new'], 'new and waiting, whatever its clock');
+  assert.deepEqual([...rememberStates(seen, [], NOW - 60 * MIN).keys()], ['a'], 'older than the cutoff: forgotten');
+  // A restored copy keeps only its waiting rows: an old "working" cannot later read as finishing.
+  const copy = waitingOnly(rememberStates(stateMap([waiting, working]), [], NOW - 24 * 60 * MIN));
+  assert.deepEqual([...copy.keys()], ['codex-old']);
+  assert.equal(nudgeFor(copy, [mk('w', { state: 'done' })]), null, 'copy said working, now done: no nudge');
+  assert.equal(nudgeFor(copy, [waiting]), null, 'copy said waiting, still waiting: no nudge');
 });
 
 test('nudgeText names one session, counts several', () => {

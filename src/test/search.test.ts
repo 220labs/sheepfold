@@ -48,7 +48,7 @@ test('a lone slash and a path are words, not a pattern', () => {
 
 test('the line says how many, and where the search stopped', () => {
   assert.equal(resultLine(parseQuery('x'), 3, 40, false), '3 of 40');
-  assert.equal(resultLine(parseQuery('x'), 3, 100, true), '3 of the newest 100');
-  assert.equal(resultLine(parseQuery('x'), 0, 100, true), 'No session among the newest 100 matches.');
+  assert.equal(resultLine(parseQuery('x'), 3, 140, true), '3 of 140 recent sessions');
+  assert.equal(resultLine(parseQuery('x'), 0, 140, true), 'No session among 140 recent sessions matches.');
   assert.equal(resultLine(parseQuery(''), 0, 100, true), null);
 });
