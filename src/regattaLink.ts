@@ -7,6 +7,13 @@
 // `node --test` covers it.
 
 export const REGATTA_ID = '220labs.regatta';
+/**
+ * Whether `220labs.regatta` is on the Marketplace and Open VSX. While it is not, every offer to add it
+ * (the walkthrough step, Add regatta… in the palette and the view's overflow, the welcome's Get Regatta)
+ * stays hidden: it would open a listing that does not exist (0.11.2).
+ * Flip it in the release after Regatta's listing reads back on both stores.
+ */
+export const REGATTA_LISTED = false;
 export const API_VERSION = 1;
 
 /** What helm says about one of Sheepfold's session rows: a stall or a wait on the board, or a skipper. */

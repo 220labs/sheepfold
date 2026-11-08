@@ -27,8 +27,7 @@ with `sheepfold.resume` (section "Resuming elsewhere").
   "spacesheep pages in VS Code"); without it they open in your browser.
 
 VS Code started from the Dock may not see the `PATH` your shell has. If the spacesheep view says
-the CLI was not found (with the Regatta extension installed, the view hides instead), set
-`sheepfold.cli` to its full path.
+the CLI was not found, set `sheepfold.cli` to its full path.
 
 ## Use
 
@@ -222,8 +221,9 @@ child on another nest only when the link is written on this machine.
 ## A tool that is not installed
 
 Sheepfold shows what it finds. Without the spacesheep CLI the **spacesheep** view says the CLI
-was not found, with buttons to get spacesheep and Regatta. The `…` menu of the spacesheep view has **Add
-regatta…** while the Regatta extension is not installed; it opens that extension's listing.
+was not found, with a button to get spacesheep. Until the Regatta extension is in the stores, Sheepfold
+offers no way to add it; from then on the welcome gets a Get Regatta button, and the `…` menu of the
+spacesheep view has **Add regatta…** while Regatta is not installed, opening its listing.
 **Add spacesheep…** (the welcome's button, or the command palette while the CLI is missing)
 opens the "Get started with Sheepfold" walkthrough (Help, Welcome) at spacesheep's step.
 

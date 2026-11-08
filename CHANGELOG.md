@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.2
+
+- **No offer to add Regatta until it is in the stores.** The walkthrough's Add Regatta step, Add
+  regatta… in the view's menu and the palette, and the welcome's Get Regatta button opened a store
+  listing that does not exist yet. They stay hidden until the Regatta extension is published.
+
 ## 0.11.1
 
 - **Codex and Antigravity sessions stay in the list on a busy Claude Code day.** The list was the
