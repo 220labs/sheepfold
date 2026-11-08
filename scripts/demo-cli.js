@@ -3,7 +3,7 @@
 // so no real session title ever reaches a picture. Point `sheepfold.cli` at this file (and set
 // `sheepfold.refreshSeconds` to 5). It runs a 60-second loop: "app: login" works for 20 s, then
 // needs you; 20 s later "docs: changelog" finishes. Each change is a nudge in the status bar.
-// Standard library only; the only argument it honours is the CLI's own `sessions list`.
+// Standard library only; it honours the CLI's own `sessions list`, with `--source` and `--limit`.
 
 'use strict';
 
@@ -59,4 +59,11 @@ if (process.argv[2] !== 'sessions' || process.argv[3] !== 'list') {
   process.stderr.write('demo-cli: only `sessions list` is simulated\n');
   process.exit(2);
 }
-process.stdout.write(JSON.stringify({ sessions, now }, null, 1) + '\n');
+const flag = (name) => {
+  const i = process.argv.indexOf(name);
+  return i < 0 ? null : process.argv[i + 1];
+};
+const source = flag('--source');
+const limit = Number(flag('--limit') ?? 100);
+const rows = sessions.filter((s) => source === null || s.source === source).sort((a, b) => b.last_at - a.last_at);
+process.stdout.write(JSON.stringify({ sessions: rows.slice(0, limit), now, next_offset: rows.length > limit ? limit : null }, null, 1) + '\n');

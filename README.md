@@ -85,7 +85,8 @@ only flag letters (`/src/vim`) reads as a pattern too: type it without the leadi
 session fetched, the capped, old and empty ones too, and a row found by a field it does not show
 names that field at its right. Enter opens the first row found, Escape clears the bar, the down
 arrow walks the rows, and ⌘F (Ctrl+F) or **Sheepfold: Search Sessions** comes back to the bar. The
-search covers the newest 100 sessions, and says so when more exist.
+search covers the newest 100 sessions, plus the newest 20 of Codex and of Antigravity, so a busy
+Claude Code day never pushes them out, and says so when more exist.
 
 Rest the pointer anywhere on a row for everything known about the session, after VS Code's own
 hover delay (`workbench.hover.delay`). The card goes when the pointer leaves the row, and rows
@@ -284,7 +285,7 @@ code --install-extension sheepfold-*.vsix
 
 ## Not in this version
 
-Paging past the newest 100 sessions, in the list or in a search.
+Paging past the newest 100 sessions (and 20 each of Codex and Antigravity), in the list or in a search.
 
 ## License
 

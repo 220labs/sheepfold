@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.1
+
+- **Codex and Antigravity sessions stay in the list on a busy Claude Code day.** The list was the
+  newest 100 sessions of every kind, so a few hours of Claude Code pushed the morning's Codex and
+  Antigravity sessions off it. Each of those now gets 20 rows of its own, read at the same moment
+  as the list and merged into it, a session on both counted once. If one of those reads fails, the
+  rest of the list is untouched and that kind keeps the rows it last had, for five minutes at most.
+- **The search line counts honestly.** With more sessions than were read, it said "of the newest
+  100"; the list is now those plus the other harnesses' own, so it says "of 140 recent sessions".
+
 ## 0.11.0
 
 - **A lost connection no longer takes the list with it.** A failed refresh used to empty the view,
