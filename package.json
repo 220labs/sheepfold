@@ -2,7 +2,7 @@
   "name": "sheepfold",
   "displayName": "sheepfold",
   "description": "Your coding-agent sessions from spacesheep, in a VS Code sidebar, the ones that need you first. Needs spacesheep Pro.",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "publisher": "220labs",
   "license": "MIT",
   "repository": {
@@ -58,7 +58,7 @@
       {
         "id": "sheepfold.getStarted",
         "title": "Get started with Sheepfold",
-        "description": "Sheepfold lists your coding-agent sessions from spacesheep; the Regatta extension adds helm's board beside them. Add either one.",
+        "description": "Sheepfold lists your coding-agent sessions from spacesheep.",
         "steps": [
           {
             "id": "spacesheep",
@@ -74,6 +74,7 @@
           {
             "id": "regatta",
             "title": "Add Regatta",
+            "when": "sheepfold.regattaListed",
             "description": "Install the Regatta extension: its regatta view shows helm's board, what waits on you in the order you act on it, and Sheepfold's rows say which sessions helm sees stalled or skippering.\n[Install Regatta](command:sheepfold.addRegatta)",
             "media": {
               "markdown": "media/walkthrough/regatta.md"
@@ -179,7 +180,7 @@
       "view/title": [
         {
           "command": "sheepfold.addRegatta",
-          "when": "view == sheepfold.sessions && !sheepfold.regatta",
+          "when": "view == sheepfold.sessions && !sheepfold.regatta && sheepfold.regattaListed",
           "group": "9_add"
         },
         {
@@ -217,7 +218,7 @@
         },
         {
           "command": "sheepfold.addRegatta",
-          "when": "!sheepfold.regatta"
+          "when": "!sheepfold.regatta && sheepfold.regattaListed"
         },
         {
           "command": "sheepfold.openInBrowser",

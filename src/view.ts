@@ -6,6 +6,7 @@
 // since a pane's body is at least 120), and show a hover across the whole row (a tree's hover
 // stops at the label: the indent, the twistie and the row's end show none).
 
+import { REGATTA_LISTED } from './regattaLink';
 import type { Failure } from './connection';
 import type { Gait, Glyph } from './marks';
 import { childLayout, dispatchedLayout, Group, groupLayout, isActive, LayoutItem, moreLabel, Session } from './model';
@@ -146,19 +147,26 @@ function errorScreen(failure: Failure | null | undefined): Welcome {
   }
 }
 
-/** What the view says instead of rows. Null when there are rows to show (or none yet). */
-export function welcomeFor(status: 'loading' | 'missing' | 'error' | 'empty' | 'ok', failure?: Failure | null): Welcome | null {
+/**
+ * What the view says instead of rows. Null when there are rows to show (or none yet).
+ * @param listed whether Regatta's store listing exists (REGATTA_LISTED); a parameter so both forms are tested.
+ */
+export function welcomeFor(
+  status: 'loading' | 'missing' | 'error' | 'empty' | 'ok',
+  failure?: Failure | null,
+  listed: boolean = REGATTA_LISTED,
+): Welcome | null {
   switch (status) {
     case 'missing':
       return {
         title: 'No spacesheep here',
         text: [
-          "Sheepfold shows your coding-agent sessions from spacesheep; the Regatta extension adds helm's board beside them. The spacesheep CLI was not found on this machine.",
+          `Sheepfold shows your coding-agent sessions from spacesheep${listed ? "; the Regatta extension adds helm's board beside them" : ''}. The spacesheep CLI was not found on this machine.`,
           "Installed already? VS Code may not see your shell's PATH: set sheepfold.cli to its full path.",
         ],
         actions: [
           { label: 'Get spacesheep', action: 'addSpacesheep' },
-          { label: 'Get Regatta', action: 'addRegatta' },
+          ...(listed ? [{ label: 'Get Regatta', action: 'addRegatta' } as const] : []),
           { label: 'Open setting', action: 'openCliSetting' },
         ],
       };

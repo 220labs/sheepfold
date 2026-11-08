@@ -79,7 +79,7 @@ import {
 } from './local';
 import { effortGlyph, gait, markFile, modelFamily, restOpacity } from './marks';
 import { KeptPage, SourceFailure, plainArgs, readPages } from './pages';
-import { HelmNote, LinkHost, REGATTA_ID, RegattaLink } from './regattaLink';
+import { HelmNote, LinkHost, REGATTA_ID, REGATTA_LISTED, RegattaLink } from './regattaLink';
 import { Query, findMatch, isSearching, parseQuery, resultLine } from './search';
 import { RowParts, ViewHover, ViewIcon, ViewNode, WelcomeAction, buildNodes, welcomeFor } from './view';
 
@@ -1307,6 +1307,8 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
     getExtension: (id) => vscode.extensions.getExtension(id),
     log: (level, line) => (level === 'warn' ? log?.warn(line) : log?.info(line)),
   };
+  // Every offer to add Regatta also keys on its listing being there (REGATTA_LISTED).
+  void vscode.commands.executeCommand('setContext', 'sheepfold.regattaListed', REGATTA_LISTED);
   const link = new RegattaLink(host, () => {
     provider.setHelmNotes(link.notes);
     // The Add item and the walkthrough step key on it.

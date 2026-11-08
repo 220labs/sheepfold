@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { REGATTA_LISTED } from '../regattaLink';
 import {
   DEFAULT_DISPATCHED_PATTERN,
   EXAMPLE_DISPATCHED_PATTERN,
@@ -997,4 +998,31 @@ test('0.10.0: the list is a webview under its old id, and only the badge view is
 test('every file the page loads ships in the .vsix', () => {
   const ignore = fs.readFileSync(path.join(__dirname, '..', '..', '.vscodeignore'), 'utf8');
   for (const f of ['media/view.js', 'media/view.css', 'out/view.js', 'out/search.js']) assert.ok(ignore.includes(`!${f}`), f);
+});
+
+test('0.11.2: no offer to add Regatta while its listing is not on the stores', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8'));
+  assert.equal(REGATTA_LISTED, false, 'flip only once 220labs.regatta reads back on the Marketplace and Open VSX');
+  const step = pkg.contributes.walkthroughs[0].steps.find((st: { id: string }) => st.id === 'regatta');
+  assert.equal(step.when, 'sheepfold.regattaListed', 'the walkthrough step hides');
+  const whens: Record<string, string> = {
+    'view/title': 'view == sheepfold.sessions && !sheepfold.regatta && sheepfold.regattaListed',
+    commandPalette: '!sheepfold.regatta && sheepfold.regattaListed',
+  };
+  for (const [where, when] of Object.entries(whens)) {
+    const m = pkg.contributes.menus[where].find((x: { command: string }) => x.command === 'sheepfold.addRegatta');
+    assert.equal(m.when, when, `Add regatta… hides in ${where}`);
+  }
+  // The key is set from the constant at activation, or the flip would leave every offer hidden.
+  const ext = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'extension.ts'), 'utf8');
+  assert.match(ext, /setContext', 'sheepfold\.regattaListed', REGATTA_LISTED\)/);
+  const w = welcomeFor('missing');
+  assert.ok(w, 'the CLI-missing welcome exists');
+  assert.ok(!w?.actions.some((a) => a.action === 'addRegatta'), 'no Get Regatta button');
+  assert.ok(!w?.text.join(' ').includes('Regatta'), 'the welcome does not name Regatta');
+  assert.ok(!pkg.contributes.walkthroughs[0].description.includes('Regatta'), 'nor the walkthrough');
+  // Once listed, the welcome offers it again (the flip's other half).
+  const listed = welcomeFor('missing', null, true);
+  assert.ok(listed?.actions.some((a) => a.action === 'addRegatta' && a.label === 'Get Regatta'), 'Get Regatta comes back');
+  assert.match(listed?.text[0] ?? '', /the Regatta extension adds helm's board beside them\. The spacesheep CLI/);
 });
