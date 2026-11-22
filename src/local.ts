@@ -84,6 +84,22 @@ function clip(text: string, max: number): string {
 
 const USER_TYPE = /"type"\s*:\s*"user"/;
 const ENTRYPOINT = /"entrypoint"\s*:\s*"([^"]*)"/;
+/** A JSON string value, escapes included, so a folder with a quote or a backslash reads whole. */
+const CWD = /"cwd"\s*:\s*("(?:[^"\\]|\\.)*")/;
+
+const CUSTOM_TITLE = /"customTitle"\s*:\s*("(?:[^"\\]|\\.)*")/;
+
+/** The value of the JSON string field `re` captures (the folder, the name), escapes read; else null. */
+function stringField(text: string, re: RegExp = CWD): string | null {
+  const m = re.exec(text);
+  if (!m) return null;
+  try {
+    const v: unknown = JSON.parse(m[1]);
+    return typeof v === 'string' && v !== '' ? v : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Scan the first SCAN_LIMIT bytes for a user line that is not `isMeta`. `firstUser` is the first
@@ -95,13 +111,18 @@ export function scanTranscript(file: string): TranscriptInfo {
   try {
     fd = fs.openSync(file, 'r');
   } catch {
-    return { found: false, hasUser: false, firstUser: null, entrypoint: null };
+    return { found: false, hasUser: false, firstUser: null, entrypoint: null, cwd: null, title: null };
   }
   let hasUser = false;
   let firstUser: string | null = null;
   let entrypoint: string | null = null;
+  let cwd: string | null = null;
+  let title: string | null = null;
   const handle = (text: string): boolean => {
     if (entrypoint === null) entrypoint = ENTRYPOINT.exec(text)?.[1] ?? null;
+    if (cwd === null) cwd = stringField(text);
+    // The newest name before the first prompt: a rename appends a line, so a later one wins.
+    title = stringField(text, CUSTOM_TITLE) ?? title;
     if (!USER_TYPE.test(text)) return false;
     let obj: Record<string, unknown>;
     try {
@@ -150,7 +171,7 @@ export function scanTranscript(file: string): TranscriptInfo {
   } finally {
     fs.closeSync(fd);
   }
-  return { found: true, hasUser, firstUser, entrypoint };
+  return { found: true, hasUser, firstUser, entrypoint, cwd, title };
 }
 
 /** A Claude Code line's effort: `{ "type": "assistant", "effort": "high", … }`. */
@@ -313,7 +334,7 @@ export function projectDirName(cwd: string): string {
   return cwd.replace(/(.)[\\/]+$/, '$1').replace(/[^A-Za-z0-9]/g, '-');
 }
 
-const NOT_FOUND: TranscriptInfo = { found: false, hasUser: false, firstUser: null, entrypoint: null };
+const NOT_FOUND: TranscriptInfo = { found: false, hasUser: false, firstUser: null, entrypoint: null, cwd: null, title: null };
 
 interface Scan {
   mtimeMs: number;
@@ -407,6 +428,17 @@ export class TranscriptIndex {
     if (!listed || !st) return null;
     this.known.set(sessionId, listed);
     return { file: listed, st };
+  }
+
+  /** Read the folders again at the next lookup that needs a listing; every cache else stays. */
+  relist(): void {
+    this.byId = null;
+  }
+
+  /** Every transcript id that starts with `prefix` (case ignored), from one listing. */
+  idsStartingWith(prefix: string): string[] {
+    const p = prefix.toLowerCase();
+    return [...this.list().keys()].filter((id) => id.toLowerCase().startsWith(p));
   }
 
   /** The transcript's path, or null. `cwd`: the session's folder, home expanded. */

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0
+
+- **Session links.** `sheepfold-link <id>` (in the extension, `out/linkCli.js`) prints a session as
+  one line, `[title](link) · id · machine`, for chat and hand-overs. A click opens it as a click on its
+  row does: through a small server Sheepfold runs on `127.0.0.1:4281` (`sheepfold.linkPort`) that
+  passes the click on to Sheepfold's new `vscode://220labs.sheepfold/open?id=…` handler, since Claude
+  Code's chat drops `vscode://` links. Sessions from folders named confidential (`--confidential`,
+  `SHEEPFOLD_CONFIDENTIAL`) never show their titles, nor, while none are named, does a title only a
+  local transcript gives. `SHEEPFOLD_CONFIDENTIAL=none` turns that off; an empty value counts as unset.
+
 ## 0.11.2
 
 - **No offer to add Regatta until it is in the stores.** The walkthrough's Add Regatta step, Add

@@ -2,7 +2,7 @@
   "name": "sheepfold",
   "displayName": "sheepfold",
   "description": "Your coding-agent sessions from spacesheep, in a VS Code sidebar, the ones that need you first. Needs spacesheep Pro.",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "publisher": "220labs",
   "license": "MIT",
   "repository": {
@@ -27,7 +27,8 @@
   "main": "./out/extension.js",
   "activationEvents": [
     "onStartupFinished",
-    "onView:sheepfold.sessions"
+    "onView:sheepfold.sessions",
+    "onUri"
   ],
   "contributes": {
     "viewsContainers": {
@@ -342,6 +343,14 @@
           "type": "string",
           "default": "/sessions/{source}/{id}",
           "description": "Path appended to the mirror URL for \"Show on spacesheep\". Placeholders: {source}, {id}, {machine} (URL-encoded). The default opens the session's own page."
+        },
+        "sheepfold.linkPort": {
+          "type": "number",
+          "default": 4281,
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Port of the session-link server on 127.0.0.1: a session link (`sheepfold-link`) clicked in chat comes back through it and opens the session as a click on its row does. Links carry the port, so keep it the same on every machine that reads them. 0 turns the server off.",
+          "scope": "machine"
         },
         "sheepfold.remoteOpenIn": {
           "type": "string",

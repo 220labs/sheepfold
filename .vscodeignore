@@ -8,6 +8,9 @@
 !out/regattaLink.js
 !out/search.js
 !out/view.js
+!out/sessionLink.js
+!out/linkServer.js
+!out/linkCli.js
 !media/marks/*/*.svg
 !package.json
 !README.md
