@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { Connection, readFailure } from './connection';
@@ -78,9 +79,23 @@ import {
   writePendingOverSsh,
 } from './local';
 import { effortGlyph, gait, markFile, modelFamily, restOpacity } from './marks';
-import { KeptPage, SourceFailure, plainArgs, readPages } from './pages';
+import { EXTRA_SOURCES, KeptPage, SourceFailure, plainArgs, readPages } from './pages';
 import { HelmNote, LinkHost, REGATTA_ID, REGATTA_LISTED, RegattaLink } from './regattaLink';
 import { Query, findMatch, isSearching, parseQuery, resultLine } from './search';
+import { LinkServer, startLinkServer } from './linkServer';
+import {
+  DEFAULT_LINK_PORT,
+  HANDLER_PATH,
+  PING_NAME,
+  findSession,
+  handlerId,
+  handlerUri,
+  linkSource,
+  matchRef,
+  parseSessionRef,
+  sessionFromTranscript,
+  unlistedMessage,
+} from './sessionLink';
 import { RowParts, ViewHover, ViewIcon, ViewNode, WelcomeAction, buildNodes, welcomeFor } from './view';
 
 const CLAUDE_OPEN_COMMAND = 'claude-vscode.editor.open';
@@ -210,6 +225,9 @@ class SessionsProvider implements vscode.WebviewViewProvider {
   /** The last run failed because the CLI is not installed (and no run has worked since). */
   missing = false;
   loaded = false;
+  private markLoaded: () => void = () => undefined;
+  /** Settles when the first refresh is over, answered or not: a link that starts Sheepfold waits on it. */
+  readonly firstLoad = new Promise<void>((resolve) => (this.markLoaded = resolve));
   private savedAt = 0;
   private restoreTried = false;
 
@@ -432,6 +450,7 @@ class SessionsProvider implements vscode.WebviewViewProvider {
       }
     }
     this.loaded = true;
+    this.markLoaded();
     // Not posted here: the caller sets the line from this run first, then posts once.
     this.rebuild(false);
   }
@@ -480,18 +499,30 @@ class SessionsProvider implements vscode.WebviewViewProvider {
             ? this.codex.effort(s.sessionId, s.startedAt)
             : this.index.effort(s.sessionId, s.cwd ? expandHome(s.cwd, home) : null);
       }
-      this.classes.set(
-        s.sessionId,
-        classify(s, {
-          local: here,
-          folders,
-          home,
-          transcript: (id, cwd) => this.index.info(id, cwd),
-          dirExists,
-          dispatchedPattern,
-        }),
-      );
+      this.classes.set(s.sessionId, this.classifyRow(s, here, folders, dispatchedPattern));
     }
+  }
+
+  private classifyRow(s: Session, local: boolean, folders: readonly string[], dispatchedPattern: RegExp | null): Classification {
+    return classify(s, {
+      local,
+      folders,
+      home: os.homedir(),
+      transcript: (id, cwd) => this.index.info(id, cwd),
+      dirExists,
+      dispatchedPattern,
+    });
+  }
+
+  /** A row the list lacks (a link to an older session) judged as `apply` judges the list's. */
+  classifyExtra(s: Session): Classification {
+    const { hostname, localMachines } = localOptions();
+    return this.classifyRow(
+      s,
+      isLocal(s.machine, hostname, localMachines, cliMachine),
+      workspacePaths(),
+      compileDispatchedPattern(settings().get<string>('dispatchedTitlePattern', '')),
+    );
   }
 
   /** Keep the CLI's answer for `restore`, once a minute at most; a lost copy costs nothing. */
@@ -526,6 +557,20 @@ class SessionsProvider implements vscode.WebviewViewProvider {
 
   sessionById(id: string): Session | undefined {
     return this.sessions.find((s) => s.sessionId === id);
+  }
+
+  get allSessions(): readonly Session[] {
+    return this.sessions;
+  }
+
+  /**
+   * This machine's transcript of a session, whether or not the list has it. The listing is read
+   * afresh: a session started since the last refresh (one naming itself in a link) is in no
+   * listing yet, and a refresh that keeps failing never renews it.
+   */
+  transcript(id: string) {
+    this.index.relist();
+    return this.index.info(id);
   }
 
   classOf(s: Session): Classification | undefined {
@@ -951,10 +996,7 @@ async function openFolderAndResume(
   } catch (e) {
     const reason = firstLine(e instanceof Error ? e.message : String(e));
     const where = sshHost ? `on ${sshHost} over ssh (a key is needed; ssh runs in batch mode)` : 'in ~/.sheepfold';
-    const pick = await vscode.window.showWarningMessage(
-      `Could not hand the session over ${where}: ${reason}`,
-      'Show on spacesheep',
-    );
+    const pick = await vscode.window.showWarningMessage(`Could not hand the session over ${where}: ${reason}`, ...pageOffer(s));
     if (pick) await showOnSpacesheep(s);
     return;
   }
@@ -969,6 +1011,14 @@ async function openFolderAndResume(
 
 // Cleared when the extension stops, so no expiry check outlives it.
 const pendingWatches = new Set<NodeJS.Timeout>();
+
+// Rows a link built from a transcript alone (`sessionFromTranscript`): spacesheep has no page
+// for them, so nothing offers one.
+const unlistedRows = new WeakSet<Session>();
+
+function pageOffer(s: Session): string[] {
+  return unlistedRows.has(s) ? [] : ['Show on spacesheep'];
+}
 
 /**
  * When a local hand-over expires still in place, no window took it (Sheepfold not running
@@ -991,7 +1041,7 @@ function watchPending(s: Session, p: PendingOpen, at = p.at + PENDING_MAX_AGE_MS
     void vscode.window
       .showWarningMessage(
         `No window resumed "${sessionLabel(s)}" (${p.folder}) within two minutes. The window for that folder needs Sheepfold with sheepfold.resume on, and Claude Code.`,
-        'Show on spacesheep',
+        ...pageOffer(s),
       )
       .then((pick) => (pick ? showOnSpacesheep(s) : undefined));
   }, Math.max(0, at - Date.now()));
@@ -1090,6 +1140,169 @@ async function openSession(s: Session, c: Classification): Promise<void> {
 // The view's provider; set at activation.
 let sessions: SessionsProvider | undefined;
 
+/**
+ * A session link's click (src/sessionLink.ts): `vscode://220labs.sheepfold/open?id=<id>`, reached
+ * from chat through the link server's redirect. A session the list has opens exactly as a click on
+ * its row; one it lacks (a confidential scope's, kept off spacesheep) resumes here when this
+ * machine has its transcript from a folder this window has open, and is otherwise explained.
+ */
+async function openFromLink(uri: vscode.Uri): Promise<void> {
+  const id = uri.path === HANDLER_PATH ? handlerId(uri.query) : null;
+  const source = linkSource(uri.query);
+  const ref = id ? parseSessionRef(source ? `${source}:${id}` : id) : null;
+  if (!ref || !sessions) {
+    log?.warn(`link: no session in ${uri.toString(true)}`);
+    return;
+  }
+  const provider = sessions;
+  // A link may be what started Sheepfold: its first answer is a few seconds off at most.
+  if (!provider.loaded) await Promise.race([provider.firstLoad, sleep(25_000)]);
+  const hits = matchRef(ref, provider.allSessions);
+  const s = hits.length === 1 ? hits[0] : undefined;
+  const c = s && provider.classOf(s);
+  if (s && c) {
+    log?.info(`link: ${s.sessionId}, as its row`);
+    await openSession(s, c);
+    return;
+  }
+  const short = ref.id.slice(0, 8);
+  if (hits.length > 1) {
+    void vscode.window.showWarningMessage(`${short} names ${hits.length} sessions in the list; the link needs more of the id.`);
+    return;
+  }
+  // Older than the list: spacesheep has it by its whole id, as the CLI that printed the link did.
+  // A prefix cannot be asked for (`sessions get` takes a whole id); the list was its one chance.
+  let spacesheep: boolean | null | 'unasked' = ref.whole ? null : 'unasked';
+  if (ref.whole && !provider.missing) {
+    const l = await findSession(
+      (args, timeout) => runCli(settings().get<string>('cli', 'spacesheep'), args, timeout),
+      ref.id,
+      ref.source ? [ref.source] : ['claude-code', ...EXTRA_SOURCES],
+    );
+    if (l.kind === 'found') {
+      log?.info(`link: ${ref.id} found by \`sessions get\`, as its row`);
+      await openSession(l.s, provider.classifyExtra(l.s));
+      return;
+    }
+    spacesheep = l.kind === 'missing' ? false : null;
+    if (l.kind === 'failed') log?.warn(`link: spacesheep did not answer for ${ref.id} (${l.why})`);
+  }
+  // Not on spacesheep, or it could not be asked: judged as its row would be, from this machine's transcript.
+  const t = provider.transcript(ref.id);
+  const row = sessionFromTranscript(ref.id, t);
+  const kind = t.found ? classify(row, { local: true, folders: workspacePaths(), home: os.homedir(), transcript: () => t, dirExists }) : null;
+  log?.info(`link: ${ref.id} not in the list (spacesheep: ${spacesheep ?? 'not reached'}): ${kind?.kind ?? 'no transcript here'}`);
+  if (kind?.kind === 'here') {
+    await resumeInClaudeCode(ref.id);
+    return;
+  }
+  if (kind?.kind === 'otherFolder' && resumeEnabled()) {
+    // No page to offer only when spacesheep said so; unreached, it may have one.
+    if (spacesheep === false) unlistedRows.add(row);
+    await openInNewWindow(row, kind);
+    return;
+  }
+  const message = unlistedMessage(short, spacesheep, kind);
+  if (spacesheep === null && ref.whole) {
+    // Unasked, it may have a page after all.
+    const pick = await vscode.window.showInformationMessage(message, 'Show on spacesheep');
+    if (pick) await showOnSpacesheep({ ...row, source: ref.source ?? 'claude-code' });
+  } else {
+    void vscode.window.showInformationMessage(message);
+  }
+}
+
+// The link server (src/linkServer.ts): one per machine, held by the first window that binds the
+// port; another window takes it over when it comes to the front after that one closed.
+let linkServer: LinkServer | null = null;
+let linkStarting = false;
+// A pass asked for while one ran (a linkPort change mid-start): run again when it ends.
+let linkAgain = false;
+let linkDisposed = false;
+let linkNote = '';
+
+function linkLog(line: string, warn = false): void {
+  if (line === linkNote) return;
+  linkNote = line;
+  if (warn) log?.warn(line);
+  else log?.info(line);
+}
+
+/** Whether what holds the port answers `/ping` as Sheepfold's link server. */
+function pingIsSheepfold(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    // One overall deadline: a holder that sends headers and then stalls emits neither 'end' nor
+    // 'error', and an unsettled ping would leave serveLinks starting for good (the 11-21 review).
+    const deadline = setTimeout(() => {
+      req.destroy();
+      resolve(false);
+    }, 2000);
+    const req = http.get({ host: '127.0.0.1', port, path: '/ping', timeout: 1000 }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (c: string) => {
+        if (body.length < 200) body += c.slice(0, 200 - body.length);
+      });
+      res.on('end', () => {
+        try {
+          resolve((JSON.parse(body) as { name?: unknown }).name === PING_NAME);
+        } catch {
+          resolve(false);
+        }
+      });
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(false));
+    req.on('close', () => {
+      clearTimeout(deadline);
+      resolve(false);
+    });
+  });
+}
+
+async function serveLinks(): Promise<void> {
+  if (linkStarting) {
+    linkAgain = true;
+    return;
+  }
+  const set = settings().get<number>('linkPort', DEFAULT_LINK_PORT);
+  const port = Number.isInteger(set) && set >= 0 && set < 65536 ? set : DEFAULT_LINK_PORT;
+  if (linkDisposed || (linkServer && linkServer.port === port)) return;
+  linkStarting = true;
+  try {
+    if (linkServer) {
+      await linkServer.close();
+      linkServer = null;
+    }
+    if (port === 0) return linkLog('link server: off (sheepfold.linkPort is 0)');
+    // Its 127.0.0.1 would be the remote host's, which no browser on this machine reaches.
+    if (vscode.env.remoteName) return linkLog(`link server: not in a ${vscode.env.remoteName} window`);
+    const server = await startLinkServer({
+      port,
+      target: (id, src) => handlerUri(vscode.env.uriScheme, id, src),
+      onHop: (id) => log?.info(`link: ${id} sent on to ${vscode.env.uriScheme}://`),
+      onError: (e) => log?.warn(`link server: ${e.message}`),
+    });
+    if (linkDisposed) {
+      await server.close(); // the extension stopped while it bound
+      return;
+    }
+    linkServer = server;
+    linkLog(`link server: http://127.0.0.1:${port}`);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== 'EADDRINUSE') linkLog(`link server: not started (${e instanceof Error ? e.message : String(e)})`, true);
+    else if (await pingIsSheepfold(port)) linkLog(`link server: port ${port} is served by another window`);
+    else linkLog(`link server: port ${port} is held by another program, so session links will not open; set sheepfold.linkPort`, true);
+  } finally {
+    linkStarting = false;
+    if (linkAgain) {
+      linkAgain = false;
+      void serveLinks();
+    }
+  }
+}
+
 /** The session of a right-clicked row: VS Code hands a menu command the row's `data-vscode-context`. */
 function sessionOf(arg: unknown): Session | undefined {
   const id = (arg as { sessionId?: unknown } | undefined)?.sessionId;
@@ -1120,10 +1333,28 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
   context.subscriptions.push(log);
   void mirrorBase(); // warm the answer the first click needs
   resumePending();
+  void serveLinks();
   context.subscriptions.push(
     vscode.window.onDidChangeWindowState((e) => {
-      if (e.focused) resumePending();
+      if (!e.focused) return;
+      resumePending();
+      void serveLinks();
     }),
+    vscode.window.registerUriHandler({
+      handleUri: (uri) =>
+        void openFromLink(uri).catch((err: unknown) => {
+          const why = err instanceof Error ? err.message : String(err);
+          log?.warn(`link: ${why}`);
+          // As a row click says it: a click that does nothing must say why.
+          void vscode.window.showErrorMessage(`Sheepfold could not open the session: ${why}`);
+        }),
+    }),
+    {
+      dispose: () => {
+        linkDisposed = true;
+        void linkServer?.close();
+      },
+    },
     { dispose: () => pendingWatches.forEach((t) => clearTimeout(t)) },
   );
   const provider = new SessionsProvider(context.globalState, context.extensionUri, (action) => {
@@ -1205,6 +1436,8 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
     timer = undefined;
     const seconds = provider.connection.retrySeconds(refreshDelaySeconds(settings().get<unknown>('refreshSeconds', 20), provider.visible));
     timer = setTimeout(async () => {
+      // The window that held the link port may have closed with no other window coming to the front.
+      if (!linkServer) void serveLinks();
       await refresh();
       schedule();
     }, seconds * 1000);
@@ -1228,6 +1461,7 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
       schedule();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('sheepfold.linkPort')) void serveLinks();
       if (e.affectsConfiguration('sheepfold')) {
         void refresh().then(schedule);
       }

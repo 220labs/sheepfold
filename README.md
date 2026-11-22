@@ -205,6 +205,54 @@ A window that cannot resume (Claude Code missing, or not starting) says so and o
 again. A local hand-over that no window took is removed after two minutes, and the window you
 clicked in says so.
 
+### Session links
+
+`sheepfold-link` prints one line per session, for a chat message or a hand-over, shaped like a
+pull-request link:
+
+```
+[Fix the build](http://127.0.0.1:4281/session/0b1c2d3e-4f50-4617-8899-aabbccddeeff) · 0b1c2d3e · laptop
+```
+
+A click on the link does what a click on the session's row does: a session from a folder open in
+this window resumes in Claude Code, any other opens its spacesheep page.
+
+```bash
+node out/linkCli.js <id> [<id> ...]    # in a checkout: bin/sheepfold-link <id>
+```
+
+An id is the session's, `<source>:<id>`, its first 8 characters, or a link this printed; with
+none, it names the session it runs in (`$CLAUDE_CODE_SESSION_ID`). In the installed extension the
+script is `out/linkCli.js` in its folder. The title is the one the row shows: spacesheep's, else
+this machine's transcript's (a name given before its first prompt, else that prompt; see
+Confidential folders). A session spacesheep does not list says
+`not on spacesheep`; one that could not be asked, `spacesheep not reached`.
+
+- **Why a localhost link.** Claude Code's chat drops a `vscode://` link's address (it keeps
+  http, https and mailto), and VS Code lets only its own extensions catch an http link before
+  the browser does. So Sheepfold serves one route on `127.0.0.1` while VS Code runs, and it
+  answers with a redirect to Sheepfold's own `vscode://220labs.sheepfold/open?id=…`. Your browser
+  may ask whether to open VS Code (Chrome can be told to always allow it), and VS Code asks once
+  whether Sheepfold may open the link (tick "Do not ask me again"). VS Code hands it to the
+  window last in front: the one you clicked in. A session older than Sheepfold's list is asked
+  for by its id, and opens as its row would.
+- **One port for every machine.** The link carries the port, `sheepfold.linkPort` (4281); keep it
+  the same wherever links are read. The first window to start holds it; when that window closes,
+  another takes it over when it comes to the front or at its next refresh. `0` turns the server
+  off. Only a local window serves it: in a Remote-SSH, WSL or container window Sheepfold runs on
+  the other host, so links need a local window open too. A link to a Codex or Antigravity
+  session says so (`?source=codex`), so its page is the right one.
+- **Confidential folders.** `--confidential <dir>` (repeat it) or `SHEEPFOLD_CONFIDENTIAL`
+  (folders separated as in `PATH`) names folders whose sessions' titles are never printed:
+  the line says `(confidential scope)`. Once any is set, a session whose folder is unknown is
+  treated the same way. With neither, a title that only this machine's transcript gives is not
+  printed either, as a session kept off spacesheep is often kept off for its scope; set
+  `SHEEPFOLD_CONFIDENTIAL=none` to print those. An empty value counts as unset, so a setup line
+  whose generator printed nothing hides titles rather than showing them.
+- `--page` links the spacesheep page instead, for a reader without Sheepfold; `--port` and
+  `--cli` (or `SHEEPFOLD_LINK_PORT`, `SHEEPFOLD_CLI`) say where the link server and the
+  spacesheep CLI are.
+
 ### Child links
 
 Any tool that starts a session on behalf of another writes one file per child, on the machine
@@ -261,6 +309,7 @@ Local rows say `no transcript`, since no transcript exists for them.
 | `sheepfold.openIn` | `editor` | Where spacesheep pages open: `editor` (a VS Code tab, through the mirror while it runs) or `browser`. |
 | `sheepfold.mirrorUrl` | empty | The mirror's base URL. Empty: ask the CLI (`spacesheep mirror status`). |
 | `sheepfold.remoteSessionPath` | `/sessions/{source}/{id}` | Path for "Show on spacesheep". Placeholders `{source}`, `{id}`, `{machine}`. |
+| `sheepfold.linkPort` | `4281` | Port of the session-link server on `127.0.0.1` (see Session links). `0` turns it off. |
 | `sheepfold.remoteOpenIn` | `simpleBrowser` | Deprecated: use `sheepfold.openIn`. `external` still means the browser while `openIn` is unset. |
 | `sheepfold.inactivePerGroup` | `3` | Idle and finished sessions shown per project (and per dispatched node). Active ones always show. `0` shows none until expanded. |
 | `sheepfold.dispatchedTitlePattern` | empty | Regex for titles of dispatched sessions. Empty: the title is not tested. |

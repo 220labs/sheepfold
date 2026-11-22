@@ -1,0 +1,25 @@
+#!/usr/bin/env node
+// sheepfold-link from a checkout: the compiled CLI in out/ (src/linkCli.ts). The installed
+// extension carries the same file: node <its folder>/out/linkCli.js.
+const path = require('node:path');
+const cli = path.join(__dirname, '..', 'out', 'linkCli.js');
+try {
+  require.resolve(cli);
+} catch {
+  process.stderr.write(`sheepfold-link: ${cli} is not built; run npm ci && npm run compile in ${path.dirname(__dirname)}\n`);
+  process.exit(2);
+}
+const { main, parseArgs, runSpacesheep } = require(cli);
+const os = require('node:os');
+const argv = process.argv.slice(2);
+const opts = parseArgs(argv, process.env);
+main(argv, {
+  run: runSpacesheep((opts && opts.cli) || process.env.SHEEPFOLD_CLI || 'spacesheep', os.homedir()),
+  env: process.env,
+  home: os.homedir(),
+  hostname: os.hostname(),
+  out: (l) => process.stdout.write(l + '\n'),
+  err: (l) => process.stderr.write(l + '\n'),
+}).then((code) => {
+  process.exitCode = code;
+});

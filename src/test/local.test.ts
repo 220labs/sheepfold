@@ -71,9 +71,9 @@ test('finds a transcript under any project dir and reads the first real user mes
   ]);
   writeTranscript(cfg, '-proj-b', 'id-b', [{ type: 'assistant', message: {} }]);
   const idx = new TranscriptIndex(cfg);
-  assert.deepEqual(idx.info('id-a'), { found: true, hasUser: true, firstUser: 'Please fix the build', entrypoint: null });
-  assert.deepEqual(idx.info('id-b'), { found: true, hasUser: false, firstUser: null, entrypoint: null });
-  assert.deepEqual(idx.info('nope'), { found: false, hasUser: false, firstUser: null, entrypoint: null });
+  assert.deepEqual(idx.info('id-a'), { found: true, hasUser: true, firstUser: 'Please fix the build', entrypoint: null, cwd: null, title: null });
+  assert.deepEqual(idx.info('id-b'), { found: true, hasUser: false, firstUser: null, entrypoint: null, cwd: null, title: null });
+  assert.deepEqual(idx.info('nope'), { found: false, hasUser: false, firstUser: null, entrypoint: null, cwd: null, title: null });
   assert.ok(idx.find('id-a')?.endsWith(path.join('-proj-a', 'id-a.jsonl')));
 });
 
@@ -109,7 +109,7 @@ test('meta-only and tool-result-only transcripts', () => {
   const idx = new TranscriptIndex(cfg);
   assert.equal(idx.info('meta').hasUser, false);
   // a slash-command line is a real user line but a poor label
-  assert.deepEqual(idx.info('cmd'), { found: true, hasUser: true, firstUser: null, entrypoint: null });
+  assert.deepEqual(idx.info('cmd'), { found: true, hasUser: true, firstUser: null, entrypoint: null, cwd: null, title: null });
 });
 
 test('a missing config dir finds nothing, and does not throw', () => {
@@ -233,7 +233,7 @@ test('the scan stops at the limit; a big file with nothing found counts as non-e
   const lines: string[] = [];
   for (let i = 0; i < Math.ceil(SCAN_LIMIT / filler.length) + 10; i++) lines.push(filler);
   const big = writeTranscript(cfg, 'p', 'big', lines);
-  assert.deepEqual(scanTranscript(big), { found: true, hasUser: true, firstUser: null, entrypoint: null });
+  assert.deepEqual(scanTranscript(big), { found: true, hasUser: true, firstUser: null, entrypoint: null, cwd: null, title: null });
   // a user line past the limit is not read, but the big-file rule still says non-empty
   const late = writeTranscript(cfg, 'p', 'big-late', [...lines, user('too late')]);
   assert.equal(scanTranscript(late).firstUser, null);

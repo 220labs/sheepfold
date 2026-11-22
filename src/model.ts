@@ -988,6 +988,10 @@ export interface TranscriptInfo {
   firstUser: string | null;
   /** The `entrypoint` of the first transcript line that carries one (`cli`, `sdk-cli`, ...). */
   entrypoint?: string | null;
+  /** The `cwd` of the first transcript line that carries one: the folder the session ran in. */
+  cwd?: string | null;
+  /** The name given with `/rename` or `--name`, when a line before the first prompt has one. */
+  title?: string | null;
 }
 
 /** The filesystem side of `classify`, injected so the logic stays pure. */
