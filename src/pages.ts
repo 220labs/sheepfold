@@ -7,6 +7,25 @@
 // at all). So each non-Claude harness also gets a short page of its own, read at the same time on
 // the same timer, and the pages are merged by session id.
 
+import * as path from 'node:path';
+
+/**
+ * An empty doors table, handed to every CLI call as `SPACESHEEP_DOORS_FILE` (a variable the CLI
+ * documents in its --help). Since spacesheep 1.36 the CLI runs a command from the server's table
+ * (`/v1/doors.json`) once an entry there `replaces` it; from 2026-11-25 the table replaces
+ * `sessions list` and `sessions get`, and the new call prints YAML and has no state, folder, repo
+ * or model. Sheepfold then read "not JSON" and went offline, on and off as the table changed. An
+ * empty table runs the CLI's own commands, whose JSON Sheepfold reads. Drop this once a table
+ * call carries those fields and Sheepfold reads it; until then a retired old command fails loudly
+ * on the error screen, never silently.
+ */
+export const NO_DOORS_FILE = path.join(__dirname, '..', 'resources', 'no-doors.json');
+
+/** The environment for a CLI call: the caller's, with the empty doors table unless one is set. */
+export function cliEnv(base: NodeJS.ProcessEnv, doorsFile: string = NO_DOORS_FILE): NodeJS.ProcessEnv {
+  return { ...base, SPACESHEEP_DOORS_FILE: base.SPACESHEEP_DOORS_FILE || doorsFile };
+}
+
 /** The CLI's own cap on `--limit`. */
 export const PAGE_LIMIT = 100;
 
