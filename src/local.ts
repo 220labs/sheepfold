@@ -3,10 +3,11 @@
 // a temp directory. `classify` in model.ts takes these functions as injected parts.
 
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { samePending } from './model';
-import type { PendingOpen, TranscriptInfo } from './model';
+import type { LiveSession, PendingOpen, TranscriptInfo } from './model';
 
 /** Scan this much of a transcript for the first user message. */
 export const SCAN_LIMIT = 512 * 1024;
@@ -644,4 +645,126 @@ export function writePendingOverSsh(sshHost: string, p: PendingOpen, sshCommand 
     child.stdin?.on('error', () => {});
     child.stdin?.end(JSON.stringify(p));
   });
+}
+
+/** What one read of the registries found: the sessions with a running process, and the registries read. */
+export interface LiveRead {
+  sessions: Map<string, LiveSession>;
+  /** Each registry read this time, by its real path. */
+  registries: Set<string>;
+}
+
+/**
+ * Each pid's start time as Claude Code writes `procStart` (`ps -o lstart=` in UTC), from one `ps`
+ * call; null where there is no `ps` (Windows) or it failed, and then no entry is checked.
+ */
+export function processStarts(pids: readonly number[]): Map<number, string> | null {
+  if (pids.length === 0 || process.platform === 'win32') return pids.length === 0 ? new Map() : null;
+  let out: string;
+  try {
+    out = execFileSync('ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], {
+      encoding: 'utf8',
+      env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, // as Claude Code writes it: lstart is localized
+      timeout: 5000,
+    });
+  } catch (e) {
+    // ps exits 1 when some pid has no process; what it printed still holds for the rest. A timeout,
+    // a kill, or an exit that printed no process says nothing.
+    const err = e as { stdout?: unknown; status?: unknown; signal?: unknown };
+    if (typeof err.stdout !== 'string' || typeof err.status !== 'number' || err.signal) return null;
+    if (!/^\s*\d+\s+\S/m.test(err.stdout)) return null;
+    out = err.stdout;
+  }
+  const starts = new Map<number, string>();
+  for (const line of out.split('\n')) {
+    const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(line);
+    if (m) starts.set(Number(m[1]), m[2].replace(/\s+/g, ' '));
+  }
+  return starts;
+}
+
+/**
+ * The Claude Code sessions with a running process on this machine, from the registry Claude Code
+ * keeps for itself: `<config>/sessions/<pid>.json`, one file a process (`pid`, `sessionId`,
+ * `status`, `startedAt`, `procStart`), removed as it exits (2.1.33x; read 2026-11-25, not a
+ * documented format). `status` is taken when busy, idle or waiting (a dialog or input it waits on
+ * the person for; read from 2.1.332's source); others (shell) read as null.
+ * An entry counts only while its own process runs: its `procStart` must match the pid's real start,
+ * or a new process has taken a dead one's pid; without a `procStart` to match, one from before this
+ * boot (`startedAt`) is a leftover. A parked one (`parkedJobId`: the window that moved its session to a
+ * background job) is written by its own live process, so it counts, with no status.
+ * Null when no registry could be read, or when a file did not parse (half-written mid-update): its
+ * session is unknown, so this read says nothing. Several config folders may share one registry;
+ * each is read once.
+ */
+export function readLiveSessions(
+  configDirs: readonly string[],
+  alive: (pid: number) => boolean = pidAlive,
+  bootAt: number = Date.now() - os.uptime() * 1000,
+  startsOf: (pids: readonly number[]) => Map<number, string> | null = processStarts,
+): LiveRead | null {
+  type Entry = { pid: number; sessionId: string; status: LiveSession['status']; procStart: string | null; startedAt: number | null; registry: string };
+  const entries: Entry[] = [];
+  const registries = new Set<string>();
+  for (const dir of configDirs) {
+    const reg = path.join(dir, 'sessions');
+    let real: string;
+    let names: string[];
+    try {
+      real = fs.realpathSync(reg);
+      if (registries.has(real)) continue;
+      names = fs.readdirSync(real).filter((n) => n.endsWith('.json'));
+    } catch {
+      continue;
+    }
+    registries.add(real);
+    for (const name of names) {
+      let entry: { pid?: unknown; sessionId?: unknown; status?: unknown; startedAt?: unknown; procStart?: unknown; parkedJobId?: unknown } | null;
+      try {
+        entry = JSON.parse(fs.readFileSync(path.join(real, name), 'utf8'));
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // gone since the listing
+        return null;
+      }
+      if (!entry || typeof entry.sessionId !== 'string' || typeof entry.pid !== 'number') continue;
+      if (!alive(entry.pid)) continue;
+      entries.push({
+        pid: entry.pid,
+        sessionId: entry.sessionId,
+        // Parked: the window that moved its session to a background job. Its process still runs, so it
+        // counts, with no status (the work's own is the background job's). Claude Code's own holder
+        // lookup skips it; here, skipping it would judge a moved session lost.
+        status: entry.parkedJobId !== undefined ? null : entry.status === 'busy' || entry.status === 'idle' || entry.status === 'waiting' ? entry.status : null,
+        procStart: typeof entry.procStart === 'string' ? entry.procStart.replace(/\s+/g, ' ').trim() : null,
+        startedAt: typeof entry.startedAt === 'number' ? entry.startedAt : null,
+        registry: real,
+      });
+    }
+  }
+  if (registries.size === 0) return null;
+  const starts = entries.some((e) => e.procStart !== null) ? startsOf(entries.map((e) => e.pid)) : null;
+  const sessions = new Map<string, LiveSession>();
+  for (const e of entries) {
+    const proven = starts !== null && e.procStart !== null;
+    if (proven && starts!.get(e.pid) !== e.procStart) continue;
+    // Without a matched procStart, an entry from before this boot is a leftover. With one, the clock is
+    // not asked: a VM's wall clock can step after a resume while its uptime does not.
+    if (!proven && e.startedAt !== null && e.startedAt < bootAt) continue;
+    sessions.set(e.sessionId, { status: e.status, registry: e.registry });
+  }
+  return { sessions, registries };
+}
+
+/**
+ * Whether a process runs: signal 0 checks without sending. EPERM is another user's process, which
+ * a registry in this user's own home never names, so it reads as gone (as Claude Code reads it).
+ */
+export function pidAlive(pid: number): boolean {
+  if (pid <= 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }

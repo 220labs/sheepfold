@@ -31,12 +31,20 @@ the CLI was not found, set `sheepfold.cli` to its full path.
 
 ## Use
 
-Open the Sheepfold icon in the activity bar; its sessions list is the **spacesheep** view. Sessions that need you or are working always show:
+Open the Sheepfold icon in the activity bar; its sessions list is the **spacesheep** view. Sessions that need you, are working or are waiting always show:
 projects with any of them come first, then the rest by newest session. Inside a project the
-active sessions lead; idle and finished ones follow, up to three, then a "N more…" row that
-shows the rest (click it again for "show fewer"). The eye button in the view title shows every
+active sessions lead; idle and finished ones follow, idle first, up to three (or every idle one
+from the last hour, if there are more), then a "N more…" row that shows the rest (click it again
+for "show fewer"). The eye button in the view title shows every
 idle and finished session at once, or caps them again. Projects with nothing active start
 collapsed. Finished sessions older than a day are hidden.
+
+A session is **waiting** when its turn is over but background tasks it started still run (a CI
+check, a build it watches): it will come back on its own. Six hours without a word from it and
+it reads idle again. For Claude Code sessions on this machine, Sheepfold also asks Claude Code's
+own list of running sessions: one this window saw running whose process is then gone has ended,
+whatever spacesheep last heard, and one spacesheep thinks went quiet mid-turn shows Claude
+Code's own busy, idle or waiting on you. Other machines' sessions show what spacesheep reports.
 
 Each row's icon is the mark of the model the session runs, drawn by its state:
 
@@ -44,8 +52,14 @@ Each row's icon is the mark of the model the session runs, drawn by its state:
 | --- | --- |
 | working | in colour, turning |
 | needs you | in colour, still, with a blue dot |
+| waiting | in colour, still, with an open ring |
 | idle (or stale) | in colour, dimmed |
 | done | in colour, fainter still |
+
+A finished row says how it ended, where anything says, as one character before its time:
+**✓** done and **◌** not done, by spacesheep's summary of the session; **✕** its process is gone
+with no end reported (it died or was killed; this machine's Claude Code sessions this window saw
+running only, so a new window or a restart starts knowing none). The hover says it in words.
 
 Claude, GPT and Gemini sessions wear their makers' marks, in their colour in every state; any
 other model a chip. After the title each row draws one small shape, for every model. Its **shape**

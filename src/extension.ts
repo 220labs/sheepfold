@@ -4,8 +4,10 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { Connection, readFailure } from './connection';
+import { Connection, readFailure, triedLine } from './connection';
 import {
+  applyLiveness,
+  newLivenessMemory,
   offersSshResume,
   claudeCanOpen,
   Classification,
@@ -74,12 +76,13 @@ import {
   deletePending,
   deletePendingIf,
   dirExists,
+  readLiveSessions,
   readPending,
   writePending,
   writePendingOverSsh,
 } from './local';
 import { effortGlyph, gait, markFile, modelFamily, restOpacity } from './marks';
-import { EXTRA_SOURCES, KeptPage, SourceFailure, plainArgs, readPages } from './pages';
+import { EXTRA_SOURCES, KeptPage, SourceFailure, cliEnv, plainArgs, readPages } from './pages';
 import { HelmNote, LinkHost, REGATTA_ID, REGATTA_LISTED, RegattaLink } from './regattaLink';
 import { Query, findMatch, isSearching, parseQuery, resultLine } from './search';
 import { LinkServer, startLinkServer } from './linkServer';
@@ -154,7 +157,7 @@ function runCli(cli: string, args: readonly string[] = plainArgs(), timeout = 20
     execFile(
       command,
       win ? [] : [...args],
-      { timeout, maxBuffer: 32 * 1024 * 1024, windowsHide: true, shell: win },
+      { timeout, maxBuffer: 32 * 1024 * 1024, windowsHide: true, shell: win, env: cliEnv(process.env) },
       (err, stdout, stderr) => {
         if (err) {
           // Through cmd.exe a missing program is not ENOENT but its own message.
@@ -219,6 +222,12 @@ class SessionsProvider implements vscode.WebviewViewProvider {
   private sourcesCli: string | null = null;
   /** The line over the list when nothing is searched for. */
   line: string | null = null;
+  /** A run someone asked for is in flight: the indicator says Checking. */
+  checking = false;
+  /** When a run someone asked for last failed; null once one answers. */
+  triedAt: number | null = null;
+  /** What this window learnt from Claude Code's registry: who it saw live, who it saw end. */
+  private readonly liveness = newLivenessMemory();
   private wantsSearchFocus = false;
   /** How the link to spacesheep is doing; a failed run lands here and leaves the rows alone. */
   readonly connection = new Connection();
@@ -409,7 +418,7 @@ class SessionsProvider implements vscode.WebviewViewProvider {
       line: welcome && this.status === 'error' ? null : (resultLine(this.query, this.hits.size, this.sessions.length, this.more) ?? this.line),
       welcome,
       smooth,
-      link: this.missing ? 'unknown' : this.connection.link,
+      link: this.missing ? 'unknown' : this.checking ? 'checking' : this.connection.link,
       linkTitle: this.missing ? '' : this.connection.title,
       stale: this.connection.stale,
       hoverDelay: vscode.workspace.getConfiguration('workbench').get<number>('hover.delay'),
@@ -482,6 +491,19 @@ class SessionsProvider implements vscode.WebviewViewProvider {
     const home = os.homedir();
     const folders = workspacePaths();
     const dispatchedPattern = compileDispatchedPattern(settings().get<string>('dispatchedTitlePattern', ''));
+    // This machine's processes over what spacesheep last heard: a session whose process is gone
+    // ended, and one spacesheep thinks went silent mid-turn takes Claude Code's own status.
+    parsed = {
+      ...parsed,
+      sessions: applyLiveness(
+        parsed.sessions,
+        readLiveSessions([...new Set([expandHome(claudeConfigDir(), home), path.join(home, '.claude')])]),
+        // Only a row that names this machine: a row with no machine may be anyone's.
+        (s) => s.machine !== null && isLocal(s.machine, hostname, localMachines, cliMachine),
+        this.now,
+        this.liveness,
+      ),
+    };
     this.sessions = parsed.sessions;
     this.parents = this.links.read();
     // `previous` outlives a failure, so what changed across one still nudges; a copy's states are old.
@@ -649,7 +671,7 @@ function pageHtml(webview: vscode.Webview, media: vscode.Uri): string {
 <link rel="stylesheet" href="${css}"></head>
 <body>
 <div class="bar"><input id="search" class="search" type="text" spellcheck="false" placeholder="Search sessions, or /pattern/" title="Search every field of a session: title, id, branch, folder, model, machine…"></div>
-<div class="status"><span id="line" class="line"></span><button id="link" class="link unknown" type="button"><svg class="bars" viewBox="0 0 13 11" width="13" height="11"><rect x="0" y="7" width="3" height="4" rx=".6"/><rect x="5" y="4" width="3" height="7" rx=".6"/><rect x="10" y="0" width="3" height="11" rx=".6"/><line class="cut" x1="0.5" y1="10.5" x2="12.5" y2="0.5"/></svg><span class="words"><span class="word online">Online</span><span class="word reconnecting">Reconnecting</span><span class="word offline">Offline</span></span></button></div>
+<div class="status"><span id="line" class="line"></span><button id="link" class="link unknown" type="button"><svg class="bars" viewBox="0 0 13 11" width="13" height="11"><rect x="0" y="7" width="3" height="4" rx=".6"/><rect x="5" y="4" width="3" height="7" rx=".6"/><rect x="10" y="0" width="3" height="11" rx=".6"/><line class="cut" x1="0.5" y1="10.5" x2="12.5" y2="0.5"/></svg><span class="words"><span class="word online">Online</span><span class="word reconnecting">Reconnecting</span><span class="word offline">Offline</span><span class="word checking">Checking</span></span></button></div>
 <div class="listbox"><div id="list" class="list" role="tree" data-vscode-context='{"preventDefaultContextMenuItems":true}'></div><div id="ghosts" class="ghosts"></div></div>
 <div id="hover" class="hover" role="tooltip" hidden></div>
 <template id="logo">${logo}</template>
@@ -1378,7 +1400,9 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
   publishToggles();
 
   let timer: NodeJS.Timeout | undefined;
-  let running = false;
+  // The run in flight, and whether someone asked for another while it ran.
+  let running: Promise<void> | null = null;
+  let again = false;
   // Regatta's board takes its session rows' titles and marks from this list.
   const sessionsChanged = new vscode.EventEmitter<void>();
   context.subscriptions.push(sessionsChanged);
@@ -1415,20 +1439,43 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
     const tip = badgeTooltip(needsYou);
     badgeView.badge = tip ? { value: needsYou, tooltip: tip } : undefined;
     // Rows gone stale must not go on saying all is quiet.
-    provider.line = (groups.length ? provider.connection.staleLine(Date.now()) : null) ?? quietLine(groups);
+    provider.line = triedLine(provider.triedAt, provider.connection, Date.now()) ?? (groups.length ? provider.connection.staleLine(Date.now()) : null) ?? quietLine(groups);
     provider.post(true);
     if (provider.nudge && settings().get<boolean>('nudges', true)) showNudge(provider.nudge);
     sessionsChanged.fire();
   };
-  const refresh = async () => {
-    if (running) return;
-    running = true;
-    try {
-      await provider.refresh();
-      publish();
-    } finally {
-      running = false;
+  /**
+   * One run at a time. A run someone asked for (the refresh button, the link indicator) while
+   * another is in flight is not dropped: the one in flight may have started before what they
+   * fixed, so a fresh one follows it. Until 0.12.1 the click was silently ignored, and a run takes
+   * up to 20 s. An asked run shows as Checking on the indicator until it is over.
+   */
+  const refresh = (asked = false): Promise<void> => {
+    if (asked) {
+      provider.checking = true;
+      provider.post();
     }
+    if (running) {
+      if (asked) again = true;
+      return running;
+    }
+    running = (async () => {
+      try {
+        do {
+          const mine = asked || again;
+          again = false;
+          await provider.refresh();
+          if (!again) provider.checking = false;
+          if (!provider.connection.failing) provider.triedAt = null;
+          else if (mine) provider.triedAt = Date.now();
+          publish();
+        } while (again);
+      } finally {
+        provider.checking = false;
+        running = null;
+      }
+    })();
+    return running;
   };
   // One timeout at a time, rescheduled after each run, so slow CLI calls never overlap.
   const schedule = () => {
@@ -1467,7 +1514,7 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
       }
     }),
     vscode.commands.registerCommand('sheepfold.refresh', async () => {
-      await refresh();
+      await refresh(true);
       schedule();
     }),
     vscode.commands.registerCommand('sheepfold.search', async () => {

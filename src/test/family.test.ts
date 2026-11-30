@@ -43,6 +43,8 @@ function mk(id: string, over: Partial<Session> = {}): Session {
     lastAt: NOW - 5 * MIN,
     lastTool: null,
     stale: false,
+    background: null,
+    outcome: null,
     turns: 3,
     parentId: null,
     startedAt: 0,
@@ -78,9 +80,10 @@ test('groupSessions: a child leaves the buckets and nests under its parent, in a
   const rows = [
     mk('p', { state: 'done', lastAt: NOW - 60 * MIN }),
     mk('k', { state: 'working', repo: 'github.com/example/other', cwd: '~/projects/other' }),
-    mk('x', { state: 'idle' }),
-    mk('y', { state: 'idle' }),
-    mk('z', { state: 'idle' }),
+    // Over an hour old, so the cap of one folds them (a recent idle row never folds).
+    mk('x', { state: 'idle', lastAt: NOW - 120 * MIN }),
+    mk('y', { state: 'idle', lastAt: NOW - 121 * MIN }),
+    mk('z', { state: 'idle', lastAt: NOW - 122 * MIN }),
   ];
   const groups = groupSessions(rows, { now: NOW, hideDoneAfterHours: 24, inactivePerGroup: 1, parentOf: links({ k: 'p' }) });
   assert.deepEqual(groups.map((g) => g.key), ['app'], 'the child does not open a group of its own');
@@ -138,7 +141,7 @@ test('refreshDelaySeconds: hidden polls at most once a minute; a bad setting is 
 test('tally, badgeTooltip and quietLine summarise every row, nested ones included', () => {
   const rows = [mk('p'), mk('k', { state: 'needs_you' }), mk('w', { state: 'working' }), mk('s', { state: 'working', stale: true })];
   const groups = groupSessions(rows, { now: NOW, hideDoneAfterHours: 24, parentOf: links({ k: 'p' }) });
-  assert.deepEqual(tally(groups), { needsYou: 1, working: 1 });
+  assert.deepEqual(tally(groups), { needsYou: 1, working: 1, waiting: 0 });
   assert.equal(badgeTooltip(1), '1 session needs you');
   assert.equal(badgeTooltip(3), '3 sessions need you');
   assert.equal(badgeTooltip(0), null);

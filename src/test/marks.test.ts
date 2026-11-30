@@ -54,14 +54,16 @@ test('markTitle names the family and the model once', () => {
   assert.equal(markTitle(null, 'claude-code'), 'Claude');
 });
 
-test('every mark: an SVG with a 24-unit box; only working turns, only needs_you has the dot', () => {
+test('every mark: an SVG with a 24-unit box; only working turns, only needs_you has the dot and waiting the ring', () => {
   for (const f of FAMILIES) {
     for (const l of LOOKS) {
       for (const t of THEMES) {
         const svg = markSvg(f, l, t);
         assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="16" height="16" viewBox="0 0 24 24">/);
         assert.equal(svg.includes('animateTransform'), l === 'working', `${f} ${l} ${t}`);
-        assert.equal(svg.includes('<circle cx="19.6"'), l === 'needs_you', `${f} ${l} ${t}`);
+        // needs_you a solid dot, waiting an open ring in the mark's own colour, nothing else either.
+        assert.equal(svg.includes('<circle cx="19.6"'), l === 'needs_you' || l === 'waiting', `${f} ${l} ${t}`);
+        if (l === 'waiting') assert.ok(svg.includes('fill="none" stroke='), `${f} ${t}: the ring is open`);
         if (l === 'idle' || l === 'done') assert.ok(svg.includes('<g opacity="'), `${f} ${l} is dimmed`);
       }
     }
@@ -136,6 +138,8 @@ function mk(over: Partial<Session> = {}): Session {
     lastAt: NOW - 3 * 60_000,
     lastTool: null,
     stale: false,
+    background: null,
+    outcome: null,
     turns: 3,
     parentId: null,
     startedAt: 0,

@@ -3,7 +3,19 @@
 
 import { effortInModel, modelName } from './marks';
 
-export type State = 'needs_you' | 'working' | 'idle' | 'done';
+/**
+ * A row's state. `waiting` is Sheepfold's, never the CLI's: an idle session with background tasks
+ * still running (a CI check, a build it watches), which comes back on its own. It counts as active.
+ */
+export type State = 'needs_you' | 'working' | 'waiting' | 'idle' | 'done';
+
+/**
+ * How a finished session ended, where anything says. `finished` and `unfinished` are spacesheep's
+ * digest (`done`: its summary of the transcript judged the work done, or not); `lost` is this
+ * machine's word: a process this window saw running is gone with no end reported (it died or was
+ * killed; a restart is not seen, as a new window knows no process from before). Nothing reports a clean exit apart from a kill, so there is no `killed`.
+ */
+export type Outcome = 'finished' | 'unfinished' | 'lost';
 
 export interface Session {
   source: string | null;
@@ -22,6 +34,10 @@ export interface Session {
   lastAt: number;
   lastTool: string | null;
   stale: boolean;
+  /** Background tasks still running at the last stop, as the CLI reports them; null when it does not say. */
+  background: number | null;
+  /** How a finished session ended; null while it runs or when nothing says. */
+  outcome: Outcome | null;
   /** Number of turns the session has had; null when the CLI does not say. */
   turns: number | null;
   /** The session that started this one, as the CLI reports it (sessionpipe's `parent_id`). */
@@ -91,11 +107,12 @@ export interface RemoteOptions {
   siteOrigin?: string | null;
 }
 
-export const STATE_ORDER: readonly State[] = ['needs_you', 'working', 'idle', 'done'];
+export const STATE_ORDER: readonly State[] = ['needs_you', 'working', 'waiting', 'idle', 'done'];
 
 const STATE_LABEL: Record<State, string> = {
   needs_you: 'needs you',
   working: 'working',
+  waiting: 'waiting',
   idle: 'idle',
   done: 'done',
 };
@@ -106,14 +123,18 @@ function str(v: unknown): string | null {
   return typeof v === 'string' && v !== '' ? v : null;
 }
 
+/** The CLI's four states; `waiting` is derived (`settleState`), never taken from the CLI. */
+const CLI_STATES: readonly string[] = ['needs_you', 'working', 'idle', 'done'];
+
 export function normalizeState(v: unknown): State {
-  return typeof v === 'string' && (STATE_ORDER as readonly string[]).includes(v) ? (v as State) : 'idle';
+  return typeof v === 'string' && CLI_STATES.includes(v) ? (v as State) : 'idle';
 }
 
 /** The record's fields `Session` holds by name; `metaFields` takes everything else. */
 const NAMED_FIELDS: ReadonlySet<string> = new Set([
   'source', 'session_id', 'machine', 'cwd', 'repo', 'branch', 'model', 'effort', 'title', 'first_ask',
   'url', 'state', 'last_at', 'last_tool', 'stale', 'turns', 'parent_id', 'started_at', 'digest',
+  'background',
 ]);
 
 /** Digest fields that repeat a row's own or are only bookkeeping. */
@@ -181,13 +202,14 @@ export function parseSessions(text: string): { sessions: Session[]; now: number 
   if (!root || typeof root !== 'object' || !Array.isArray(root.sessions)) {
     throw new Error('the spacesheep CLI output has no "sessions" list');
   }
+  const now = typeof root.now === 'number' && Number.isFinite(root.now) ? root.now : null;
   const sessions: Session[] = [];
   for (const raw of root.sessions) {
     if (!raw || typeof raw !== 'object') continue;
     const r = raw as Record<string, unknown>;
     const sessionId = str(r.session_id);
     if (!sessionId) continue; // nothing to open without an id
-    sessions.push({
+    const session: Session = {
       source: str(r.source),
       sessionId,
       machine: str(r.machine),
@@ -203,14 +225,139 @@ export function parseSessions(text: string): { sessions: Session[]; now: number 
       lastAt: typeof r.last_at === 'number' && Number.isFinite(r.last_at) ? r.last_at : 0,
       lastTool: str(r.last_tool),
       stale: r.stale === true,
+      background: typeof r.background === 'number' && Number.isFinite(r.background) ? r.background : null,
+      outcome: null,
       turns: typeof r.turns === 'number' && Number.isFinite(r.turns) ? r.turns : null,
       parentId: str(r.parent_id),
       startedAt: typeof r.started_at === 'number' && Number.isFinite(r.started_at) ? r.started_at : 0,
       meta: metaFields(r),
-    });
+    };
+    settleState(session, r.digest, now);
+    sessions.push(session);
   }
-  const now = typeof root.now === 'number' && Number.isFinite(root.now) ? root.now : null;
   return { sessions, now, more: typeof root.next_offset === 'number' };
+}
+
+/**
+ * What the CLI's fields mean together: an idle session with background tasks running is waiting,
+ * and a finished one takes its digest's verdict as its outcome. In place.
+ * Waiting lapses to idle after `WAITING_MAX_MS` of silence: the count is the session's last word,
+ * and a session on a machine that died never says another (with no clock, it does not lapse).
+ */
+export function settleState(s: Session, digest: unknown, now: number | null = null): void {
+  if (s.state === 'idle' && (s.background ?? 0) > 0 && (now === null || now - s.lastAt < WAITING_MAX_MS)) s.state = 'waiting';
+  if (s.state !== 'done' || typeof digest !== 'string') return;
+  try {
+    const d = JSON.parse(digest) as { done?: unknown } | null;
+    if (d && d.done === true) s.outcome = 'finished';
+    else if (d && d.done === false) s.outcome = 'unfinished';
+  } catch {
+    // not JSON: no verdict
+  }
+}
+
+/**
+ * One local Claude Code process, as Claude Code registers it in `<config>/sessions/<pid>.json`:
+ * its session and its own word on whether a turn is running.
+ */
+export interface LiveSession {
+  status: 'busy' | 'idle' | 'waiting' | null;
+  /** The registry it is listed in, by real path. */
+  registry: string;
+}
+
+/** One read of this machine's registries (`readLiveSessions`): who runs, and which registries were read. */
+export interface LiveSessions {
+  sessions: ReadonlyMap<string, LiveSession>;
+  registries: ReadonlySet<string>;
+}
+
+/** Silent this long before a missing process counts: a session registers as it starts, but not before. */
+export const LOST_GRACE_MS = 2 * 60_000;
+
+/** How long an idle session's background count keeps it waiting without a word from it. */
+export const WAITING_MAX_MS = 6 * 60 * 60_000;
+
+/**
+ * What one window has learnt from the registry across refreshes: the sessions it saw with a
+ * running process, and the ones it then saw lose it (each with the `lastAt` it had at that verdict).
+ */
+export interface LivenessMemory {
+  /** Each session seen with a running process, and the registry it was listed in. */
+  seen: Map<string, string>;
+  lost: Map<string, number>;
+}
+
+export function newLivenessMemory(): LivenessMemory {
+  return { seen: new Map(), lost: new Map() };
+}
+
+/**
+ * This machine's processes over what spacesheep last heard, for this machine's Claude Code rows.
+ * `live` is every registered session with a running process and the registries read; null when
+ * nothing could be read this time, which says nothing new.
+ * - A row is judged lost only once this window saw it live and then saw it gone from that same
+ *   registry, read this time, silent past the grace: absence alone proves nothing, as a session may be registered in a config folder
+ *   Sheepfold does not read (another `CLAUDE_CONFIG_DIR`, a launcher's own profile), run a Claude
+ *   Code that keeps no registry, or belong to another user of the machine.
+ * - The verdict sticks (`memory.lost`), registry or not, until spacesheep hears from the session
+ *   again. It is then judged afresh against the registry it was seen in, at once where that
+ *   registry was read this time (no grace): a hook event queued while it ran (sessionpipe's outbox retries) can land after
+ *   the process was killed, and must not bring an ended session back as idle for the window's life.
+ *   The trade (D1-A, 2026-11-29): a session resumed under a registry Sheepfold does not read reads
+ *   lost again at once (its old registry was read and lacks it); all login folders share one registry where this was decided.
+ * - A row spacesheep thinks went silent mid-turn (stale) takes Claude Code's own status, so a
+ *   session whose Stop was missed reads idle, and one in a long tool reads working.
+ * Never touches another machine's rows, a finished row, or one in a harness that does not register.
+ * Updates `memory` in place.
+ */
+export function applyLiveness(
+  sessions: Session[],
+  live: LiveSessions | null,
+  isHere: (s: Session) => boolean,
+  now: number,
+  memory: LivenessMemory,
+): Session[] {
+  if (live) {
+    for (const [id, proc] of live.sessions) {
+      memory.seen.set(id, proc.registry);
+      memory.lost.delete(id);
+    }
+  }
+  if (!live && memory.lost.size === 0) return sessions;
+  const lostRow = (s: Session): Session => ({ ...s, state: 'done', stale: false, outcome: 'lost' });
+  return sessions.map((s) => {
+    if (s.state === 'done' || s.source !== 'claude-code' || !isHere(s)) return s;
+    const verdict = memory.lost.get(s.sessionId);
+    if (verdict !== undefined) {
+      if (s.lastAt <= verdict) return lostRow(s);
+      // Heard from since (a late hook event, or a resume). Live sessions lost their verdict above, so
+      // where its registry was read this time and still lacks it, it is gone: judged at once, no
+      // grace, so a late needs-you event raises no nudge for a dead process. A real resume registers
+      // and clears it. Where nothing says, spacesheep's word stands until it can be judged again.
+      const registry = memory.seen.get(s.sessionId);
+      if (live && registry !== undefined && live.registries.has(registry)) {
+        memory.lost.set(s.sessionId, s.lastAt);
+        return lostRow(s);
+      }
+      memory.lost.delete(s.sessionId);
+      return s;
+    }
+    if (!live) return s;
+    const proc = live.sessions.get(s.sessionId);
+    if (!proc) {
+      const registry = memory.seen.get(s.sessionId);
+      if (registry === undefined || !live.registries.has(registry) || now - s.lastAt < LOST_GRACE_MS) return s;
+      memory.lost.set(s.sessionId, s.lastAt);
+      return lostRow(s);
+    }
+    if (!s.stale) return s;
+    if (proc.status === 'busy') return { ...s, state: s.state === 'idle' ? 'idle' : 'working', stale: false };
+    if (proc.status === 'idle') return { ...s, state: (s.background ?? 0) > 0 ? 'waiting' : 'idle', stale: false };
+    // Claude Code's `waiting` is a dialog or input it waits on the person for.
+    if (proc.status === 'waiting') return { ...s, state: 'needs_you', stale: false };
+    return s;
+  });
 }
 
 function lastSegment(path: string): string {
@@ -232,10 +379,18 @@ export function projectKey(s: Pick<Session, 'repo' | 'cwd'>): string {
   return 'other';
 }
 
+/**
+ * State first (needs you, working, waiting, idle, done), then newest. Idle stays above done (the
+ * owner, 2026-11-25): a session idle for hours is one to look at, and one whose process is gone
+ * is done (`applyLiveness`), so what stays idle is really waiting at its prompt.
+ */
 export function compareSessions(a: Session, b: Session): number {
   const d = STATE_ORDER.indexOf(iconState(a)) - STATE_ORDER.indexOf(iconState(b));
   return d !== 0 ? d : b.lastAt - a.lastAt;
 }
+
+/** An idle row this recent always shows above the fold, whatever the cap (the owner, 2026-11-25). */
+export const RECENT_IDLE_MS = 60 * 60_000;
 
 /** Drop excluded rows and `done` sessions older than the limit (0 keeps all done ones). */
 export function visibleSessions(sessions: Session[], opts: ListOptions): Session[] {
@@ -246,10 +401,10 @@ export function visibleSessions(sessions: Session[], opts: ListOptions): Session
   });
 }
 
-/** Needs you or working; a stale session counts as idle. */
+/** Needs you, working or waiting; a stale session counts as idle. */
 export function isActive(s: Pick<Session, 'state' | 'stale'>): boolean {
   const st = iconState(s);
-  return st === 'needs_you' || st === 'working';
+  return st === 'needs_you' || st === 'working' || st === 'waiting';
 }
 
 export function groupDescription(sessions: Session[]): string {
@@ -273,13 +428,17 @@ export const dispatchedScopeKey = (groupKey: string): string => `${groupKey}\u00
 export function buildBucket(
   sessions: Session[],
   cap: number,
-  opts: { showAll?: boolean; lifted?: boolean; active?: (s: Session) => boolean } = {},
+  opts: { showAll?: boolean; lifted?: boolean; active?: (s: Session) => boolean; now?: number } = {},
 ): Bucket {
   const live = opts.active ?? isActive;
   const sorted = [...sessions].sort(compareSessions);
   const active = sorted.filter(live);
   const rest = sorted.filter((s) => !live(s));
-  const limit = Math.max(0, Math.floor(cap));
+  // Idle rows sort first among the inactive, newest first, so the recent ones are a prefix: the
+  // cap stretches to take them all.
+  const now = opts.now;
+  const recentIdle = now === undefined ? 0 : rest.filter((s) => iconState(s) === 'idle' && now - s.lastAt < RECENT_IDLE_MS).length;
+  const limit = Math.max(0, Math.floor(cap), recentIdle);
   const uncapped = opts.showAll === true || opts.lifted === true;
   const inactive = uncapped ? rest : rest.slice(0, limit);
   const hidden = rest.length - inactive.length;
@@ -355,7 +514,7 @@ export function groupSessions(sessions: Session[], opts: ListOptions): Group[] {
     const dispatchedRows = list.filter(isD);
     const interactiveRows = list.filter((s) => !isD(s));
     const dispatched = dispatchedRows.length
-      ? buildBucket(dispatchedRows, cap, { showAll, lifted: opts.expanded?.has(dispatchedScopeKey(key)), active: live })
+      ? buildBucket(dispatchedRows, cap, { showAll, lifted: opts.expanded?.has(dispatchedScopeKey(key)), active: live, now: opts.now })
       : null;
     // Counts and the active sort take the nested rows too: they show inside this group.
     const children = new Map<string, Session[]>();
@@ -371,7 +530,7 @@ export function groupSessions(sessions: Session[], opts: ListOptions): Group[] {
       activeCount: all.filter(isActive).length,
       collapsed: !all.some(isActive),
       description: groupDescription(all),
-      interactive: buildBucket(interactiveRows, cap, { showAll, lifted: opts.expanded?.has(scopeKey(key)), active: live }),
+      interactive: buildBucket(interactiveRows, cap, { showAll, lifted: opts.expanded?.has(scopeKey(key)), active: live, now: opts.now }),
       dispatched,
       dispatchedExpanded: dispatched !== null && dispatched.active.length > 0,
       children,
@@ -432,18 +591,20 @@ export function moreLabel(m: MoreRow): string {
 // ---------------------------------------------------------------------------------------------
 // The view's summary: the activity-bar badge, the line over the list, and nudges on change.
 
-/** Rows needing you and working, over every group (nested rows included). */
-export function tally(groups: readonly Group[]): { needsYou: number; working: number } {
+/** Rows needing you, working and waiting, over every group (nested rows included). */
+export function tally(groups: readonly Group[]): { needsYou: number; working: number; waiting: number } {
   let needsYou = 0;
   let working = 0;
+  let waiting = 0;
   for (const g of groups) {
     for (const s of g.sessions) {
       const st = iconState(s);
       if (st === 'needs_you') needsYou++;
       else if (st === 'working') working++;
+      else if (st === 'waiting') waiting++;
     }
   }
-  return { needsYou, working };
+  return { needsYou, working, waiting };
 }
 
 export function plural(n: number, one: string, many: string): string {
@@ -461,9 +622,10 @@ export function badgeTooltip(needsYou: number): string | null {
  */
 export function quietLine(groups: readonly Group[]): string | null {
   if (groups.length === 0) return null;
-  const { needsYou, working } = tally(groups);
+  const { needsYou, working, waiting } = tally(groups);
   if (needsYou > 0) return null;
-  return working > 0 ? `Nothing needs you · ${working} working` : 'All quiet in the fold: nothing needs you.';
+  const busy = [working > 0 ? `${working} working` : null, waiting > 0 ? `${waiting} waiting` : null].filter(Boolean);
+  return busy.length ? `Nothing needs you · ${busy.join(' · ')}` : 'All quiet in the fold: nothing needs you.';
 }
 
 export type NudgeKind = 'needsYou' | 'finished';
@@ -498,7 +660,7 @@ export function nudgeFor(previous: ReadonlyMap<string, Seen>, sessions: readonly
     }
     if (now === before) continue;
     if (now === 'needs_you') needs.push(s);
-    else if (before === 'working' && now === 'done') finished.push(s);
+    else if ((before === 'working' || before === 'waiting') && now === 'done' && s.outcome !== 'lost') finished.push(s);
   }
   if (needs.length) return { kind: 'needsYou', sessions: needs };
   if (finished.length) return { kind: 'finished', sessions: finished };
@@ -801,9 +963,28 @@ export function firstLine(text: string): string {
  * The hover as label/value pairs, and what search reads: one list, so a row found by a word always
  * shows that word in its hover. `now` adds when it started.
  */
+const OUTCOME_GLYPH: Record<Outcome, string> = { finished: '✓', unfinished: '◌', lost: '✕' };
+
+const OUTCOME_WORDS: Record<Outcome, string> = {
+  finished: 'ended, the work done (spacesheep\'s summary)',
+  unfinished: 'ended, the work not done (spacesheep\'s summary)',
+  lost: 'ended without a word: its process is gone (died or killed)',
+};
+
+/** The hover's state: what the row's mark means, in words. */
+export function stateWords(s: Pick<Session, 'state' | 'stale' | 'background' | 'outcome'>): string {
+  // The state's own word first, so a search for it finds every row in it.
+  if (s.outcome) return `${STATE_LABEL[s.state]} · ${OUTCOME_WORDS[s.outcome]}`;
+  if (s.state === 'waiting' && !s.stale) {
+    const n = s.background ?? 0;
+    return `waiting on ${n === 1 ? '1 background task' : `${n} background tasks`}`;
+  }
+  return s.stale ? `${STATE_LABEL[s.state]} (stale)` : STATE_LABEL[s.state];
+}
+
 export function tooltipFields(s: Session, fallbackMachine?: string | null, now?: number): Array<[string, string]> {
   const fields: Array<readonly [string, string | null]> = [
-    ['State', s.stale ? `${STATE_LABEL[s.state]} (stale)` : STATE_LABEL[s.state]],
+    ['State', stateWords(s)],
     ['Model', modelField(s.model)],
     ['Effort', s.effort],
     ['Machine', s.machine ?? fallbackMachine ?? null],
@@ -866,7 +1047,8 @@ export function sessionDescription(
   style: ModelStyle | boolean = 'none',
   label: MachineLabel = (m) => m,
 ): string {
-  const t = relativeTime(s.lastAt, now);
+  // How it ended leads the time, one quiet character; the hover says it in words.
+  const t = s.outcome ? `${OUTCOME_GLYPH[s.outcome]} ${relativeTime(s.lastAt, now)}` : relativeTime(s.lastAt, now);
   const hint = c ? openHint(c, s, label) : !local && s.machine ? `⇄ ${label(s.machine)}` : '';
   // In glyph style the row draws the glyph itself (`ViewNode.glyph`): no name, the hover gives it.
   const lead = style === true || style === 'name' ? modelName(s.model) : null;

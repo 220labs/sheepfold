@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.12.1
+
+- **The list stays connected while spacesheep moves its CLI to server calls.** Since 2026-11-25 the
+  CLI's `sessions list` and `sessions get` can run a new server call that prints YAML and leaves out
+  each session's state, folder, repo and model; the view read "not JSON" and went offline, on and off.
+  Sheepfold now runs the CLI's own commands, through the CLI's `SPACESHEEP_DOORS_FILE` with an empty
+  table (`resources/no-doors.json`); a table of your own in that variable still wins.
+- **Waiting.** A session whose turn is over while background tasks it started still run (a CI
+  check, a build it watches) is waiting: active, always shown, its mark still with an open ring.
+  Six hours without a word from it and it reads idle again.
+- **Sessions that ended show as ended.** For Claude Code sessions on this machine Sheepfold reads
+  Claude Code's own list of running sessions: one seen running whose process is then gone is done,
+  however long spacesheep has had it idle or working, and one spacesheep thinks went quiet mid-turn
+  shows Claude Code's own busy, idle or waiting on you. A session Sheepfold never saw in that list
+  (another config folder, an older Claude Code) keeps spacesheep's state, and one moved to the
+  background still counts as running.
+- **How a session ended.** A finished row leads its time with ✓ (done) or ◌ (not done), from
+  spacesheep's summary, or ✕ (its process is gone with no end reported); the hover says it in words.
+- **Idle sessions from the last hour always show**, above "N more…", whatever the cap. Idle still
+  sorts above finished: a session idle for hours is one to look at.
+- **Refresh does something you can see.** A refresh asked for while one was running used to be
+  dropped; now a fresh run follows, the indicator says Checking until it is over, and a retry that
+  fails says so over the list, with what came back.
+
 ## 0.12.0
 
 - **Session links.** `sheepfold-link <id>` (in the extension, `out/linkCli.js`) prints a session as

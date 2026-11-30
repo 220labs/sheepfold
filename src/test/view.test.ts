@@ -12,7 +12,7 @@ function mk(id: string, over: Partial<Session> = {}): Session {
   return {
     source: 'claude-code', sessionId: id, machine: 'laptop', cwd: '/work/app', repo: 'github.com/example/app',
     branch: 'main', model: 'claude-opus-5-5', effort: null, title: id, firstAsk: null, url: null, state: 'idle',
-    lastAt: NOW - 60_000, lastTool: null, stale: false, turns: 3, parentId: null, startedAt: 0, meta: [], ...over,
+    lastAt: NOW - 60_000, lastTool: null, stale: false, background: null, outcome: null, turns: 3, parentId: null, startedAt: 0, meta: [], ...over,
   };
 }
 
@@ -37,7 +37,8 @@ test('a row holds the sessions it started, and its id says the state it wants', 
 });
 
 test('the dispatched node and the "more" row keep their places', () => {
-  const groups = groupSessions([mk('a'), mk('b'), mk('c'), mk('d', { title: 'run' })], {
+  const old = { lastAt: NOW - 2 * 60 * 60_000 }; // past the hour a recent idle row is never folded
+  const groups = groupSessions([mk('a', old), mk('b', old), mk('c', old), mk('d', { ...old, title: 'run' })], {
     ...opts,
     inactivePerGroup: 1,
     isDispatched: (s) => s.sessionId === 'd',

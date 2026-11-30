@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { Connection, readFailure } from '../connection';
+import { Connection, readFailure, triedLine } from '../connection';
 import { GAIT_MAX_MS, GAIT_MIN_MS, MOVES, MOVE_SHARE, gait } from '../marks';
 import { welcomeFor } from '../view';
 
@@ -212,4 +212,14 @@ test('motion stays out of layout, and reduced motion stops it', () => {
   assert.doesNotMatch(moves, /(^|\s)(left|top|margin|width|height|padding)\s*:/);
   assert.match(css, /prefers-reduced-motion: reduce\) \{\s*\.mark\.moving/);
   assert.match(css, /body\.vscode-reduce-motion \.mark\.moving/);
+});
+
+test("a failed retry's line says when and what came back, never 'yesterday ago', and goes once the link answers", () => {
+  const c = failing(1);
+  assert.equal(triedLine(T, c, T), 'Tried just now: fetch failed');
+  assert.equal(triedLine(T, c, T + 30 * 60_000), 'Tried 30m ago: fetch failed');
+  assert.equal(triedLine(T, c, T + 30 * 60 * 60_000), 'Tried yesterday: fetch failed');
+  assert.equal(triedLine(null, c, T), null);
+  c.succeeded(T + 2000);
+  assert.equal(triedLine(T, c, T + 3000), null);
 });
