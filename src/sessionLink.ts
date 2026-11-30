@@ -253,6 +253,8 @@ export function sessionFromTranscript(id: string, t: Pick<TranscriptInfo, 'cwd' 
     lastAt: 0,
     lastTool: null,
     stale: false,
+    background: null,
+    outcome: null,
     turns: null,
     parentId: null,
     startedAt: 0,

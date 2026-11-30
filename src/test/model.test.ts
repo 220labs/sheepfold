@@ -86,6 +86,8 @@ function mk(over: Partial<Session> = {}): Session {
     lastAt: NOW - 5 * MIN,
     lastTool: 'Bash',
     stale: false,
+    background: null,
+    outcome: null,
     turns: 3,
     parentId: null,
     startedAt: 0,
@@ -848,8 +850,9 @@ test('dispatched rows nest in one node: after the active rows, before the inacti
 
 test('caps are per group and per node; the lift is per scope; the global toggle overrides', () => {
   const rows = [
-    ...[1, 2, 3].map((n) => mk({ sessionId: `i${n}`, state: 'idle', lastAt: NOW - n * MIN })),
-    ...[1, 2, 3].map((n) => mk({ sessionId: `d${n}`, state: 'idle', lastAt: NOW - n * MIN, title: 't · h' })),
+    // Over an hour old: a recent idle row is never folded (RECENT_IDLE_MS), and this is about the cap.
+    ...[1, 2, 3].map((n) => mk({ sessionId: `i${n}`, state: 'idle', lastAt: NOW - 2 * HOUR - n * MIN })),
+    ...[1, 2, 3].map((n) => mk({ sessionId: `d${n}`, state: 'idle', lastAt: NOW - 2 * HOUR - n * MIN, title: 't · h' })),
   ];
   const isD = (s: Session) => s.sessionId.startsWith('d');
   const base = { now: NOW, hideDoneAfterHours: 24, inactivePerGroup: 2, isDispatched: isD };

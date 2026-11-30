@@ -24,7 +24,7 @@ export const FAMILIES: readonly Family[] = ['claude', 'gemini', 'gpt', 'other'];
  * turns itself (`gait`). `working` turns inside the file, for what draws a mark as a plain image.
  */
 export type Look = State | 'still';
-export const LOOKS: readonly Look[] = ['working', 'still', 'needs_you', 'idle', 'done'];
+export const LOOKS: readonly Look[] = ['working', 'still', 'needs_you', 'waiting', 'idle', 'done'];
 export const THEMES: readonly Theme[] = ['light', 'dark'];
 
 const FAMILY_NAME: Record<Family, string> = { claude: 'Claude', gemini: 'Gemini', gpt: 'GPT', other: 'Model' };
@@ -303,6 +303,13 @@ export function markSvg(family: Family, look: Look, theme: Theme): string {
       body =
         `${defs}<mask id="d"><rect width="24" height="24" fill="#fff"/><circle cx="19.6" cy="4.4" r="5.9" fill="#000"/></mask>` +
         `<g mask="url(#d)">${glyph(family, paint)}</g><circle cx="19.6" cy="4.4" r="4.4" fill="${NEEDS_YOU}"/>`;
+      break;
+    case 'waiting':
+      // Held still at full strength, as needs you is, with an open ring where its dot would be, in
+      // the mark's own colour: back on its own, nothing to do. The same mask cuts the ring its gap.
+      body =
+        `${defs}<mask id="d"><rect width="24" height="24" fill="#fff"/><circle cx="19.6" cy="4.4" r="5.9" fill="#000"/></mask>` +
+        `<g mask="url(#d)">${glyph(family, paint)}</g><circle cx="19.6" cy="4.4" r="3.4" fill="none" stroke="${paint}" stroke-width="1.8"/>`;
       break;
     case 'idle':
       body = `${defs}<g opacity="${IDLE_OPACITY}">${glyph(family, paint)}</g>`;

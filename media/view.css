@@ -77,13 +77,13 @@ body {
 .bars .cut { visibility: hidden; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
 .link.offline .bars rect { opacity: .3; }
 .link.offline .bars .cut { visibility: visible; }
-.link.reconnecting .bars rect { animation: bars-climb 1.2s ease-in-out infinite; }
-.link.reconnecting .bars rect:nth-child(2) { animation-delay: .2s; }
-.link.reconnecting .bars rect:nth-child(3) { animation-delay: .4s; }
+.link.reconnecting .bars rect, .link.checking .bars rect { animation: bars-climb 1.2s ease-in-out infinite; }
+.link.reconnecting .bars rect:nth-child(2), .link.checking .bars rect:nth-child(2) { animation-delay: .2s; }
+.link.reconnecting .bars rect:nth-child(3), .link.checking .bars rect:nth-child(3) { animation-delay: .4s; }
 @keyframes bars-climb { 0%, 100% { opacity: .25; } 40% { opacity: 1; } }
 .words { display: inline-grid; }
 .word { grid-area: 1 / 1; text-align: left; visibility: hidden; }
-.link.online .online, .link.reconnecting .reconnecting, .link.offline .offline { visibility: visible; }
+.link.online .online, .link.reconnecting .reconnecting, .link.offline .offline, .link.checking .checking { visibility: visible; }
 
 .listbox { flex: 1; min-height: 0; position: relative; }
 .list { height: 100%; overflow-y: auto; outline: none; transition: opacity .4s; }
@@ -167,10 +167,10 @@ body {
   43%, 100% { transform: rotate(360deg); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mark.moving, .link.reconnecting .bars rect { animation: none; }
+  .mark.moving, .link.reconnecting .bars rect, .link.checking .bars rect { animation: none; }
 }
 /* VS Code's own `workbench.reduceMotion`. */
-body.vscode-reduce-motion .mark.moving, body.vscode-reduce-motion .link.reconnecting .bars rect { animation: none; }
+body.vscode-reduce-motion .mark.moving, body.vscode-reduce-motion .link.reconnecting .bars rect, body.vscode-reduce-motion .link.checking .bars rect { animation: none; }
 
 .glyph { flex: none; width: 16px; margin-right: 6px; text-align: center; opacity: .8; }
 body.vscode-light .mark.dark, body.vscode-high-contrast-light .mark.dark,

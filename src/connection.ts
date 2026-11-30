@@ -134,6 +134,16 @@ export class Connection {
   }
 }
 
+/**
+ * The line over the list after a retry someone asked for failed: when, and what came back; null
+ * when none failed or the link answers again.
+ */
+export function triedLine(triedAt: number | null, connection: Connection, now: number): string | null {
+  if (triedAt === null || !connection.failing) return null;
+  const why = connection.failure?.reason ?? 'no answer';
+  return `Tried ${heardAgo(triedAt, now)}: ${why.length > 90 ? `${why.slice(0, 89)}…` : why}`;
+}
+
 function heardAgo(at: number, now: number): string {
   const t = relativeTime(at, now);
   return t === 'now' ? 'just now' : t === 'yesterday' ? t : `${t} ago`;
