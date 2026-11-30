@@ -16,7 +16,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { Session, expandHome, fallbackSessionUrl, isLocal, machineName, oneLine, parseSessions, resolveConfigDir, sessionLabel } from './model';
 import { TranscriptIndex, readCliSettings } from './local';
-import { EXTRA_SOURCES, readPages } from './pages';
+import { EXTRA_SOURCES, cliEnv, readPages } from './pages';
 import {
   DEFAULT_LINK_PORT,
   SessionRef,
@@ -261,7 +261,7 @@ export function runSpacesheep(cli: string, home: string): CliDeps['run'] {
   return (args, timeoutMs = 20_000) =>
     new Promise((resolve, reject) => {
       const command = win ? [`"${program.replace(/"/g, '')}"`, ...args].join(' ') : program;
-      execFile(command, win ? [] : args, { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true, shell: win }, (err, stdout, stderr) => {
+      execFile(command, win ? [] : args, { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, windowsHide: true, shell: win, env: cliEnv(process.env) }, (err, stdout, stderr) => {
         if (err) reject(new Error(String(stderr).trim().split('\n')[0] || err.message));
         else resolve(String(stdout));
       });

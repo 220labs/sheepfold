@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { parseSessions } from '../model';
-import { EXTRA_SOURCES, KEPT_MS, KeptPage, PAGE_LIMIT, SOURCE_LIMIT, SOURCE_TIMEOUT_MS, mergePages, plainArgs, readPages, sourceArgs } from '../pages';
+import { EXTRA_SOURCES, KEPT_MS, KeptPage, PAGE_LIMIT, SOURCE_LIMIT, SOURCE_TIMEOUT_MS, NO_DOORS_FILE, cliEnv, mergePages, plainArgs, readPages, sourceArgs } from '../pages';
+import * as fs from 'node:fs';
 
 const NOW = 1_700_000_000_000;
 const MIN = 60_000;
@@ -158,4 +159,15 @@ test('rows with no time or no id are kept or dropped as parseSessions would', ()
     ['a', 'c', 'b'],
     'a row with no time sorts last; an extra row with no id is dropped',
   );
+});
+
+test('every CLI call gets the empty doors table, so the CLI runs its own sessions list', () => {
+  // The CLI refuses a table without `services` (lib/doors.js `isTable`), and an empty one matches no
+  // command: `sessions list` stays the CLI's own, with the JSON Sheepfold reads.
+  const table = JSON.parse(fs.readFileSync(NO_DOORS_FILE, 'utf8'));
+  assert.deepEqual(table, { services: [] });
+  const env = cliEnv({ PATH: '/bin' });
+  assert.equal(env.SPACESHEEP_DOORS_FILE, NO_DOORS_FILE);
+  assert.equal(env.PATH, '/bin', 'the rest of the environment passes through');
+  assert.equal(cliEnv({ SPACESHEEP_DOORS_FILE: '/own.json' }).SPACESHEEP_DOORS_FILE, '/own.json', "a person's own table wins");
 });
