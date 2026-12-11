@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Marketplace releases can use Trusted Publishing from the public repository's `main`, with a
+  separate publishing job and no stored token. Both jobs use Node 22 for the pinned `vsce`.
+  The setup script refuses to finish while extra branch or tag policies allow deployment; it
+  leaves those policies for review and stops on failed API reads or writes.
+- Marketplace setup explicitly targets `github.com` for every API read and write, even when
+  `GH_HOST` selects an enterprise host.
+
 ## 0.12.1
 
 - **The list stays connected while spacesheep moves its CLI to server calls.** Since 2026-11-25 the

@@ -1,0 +1,88 @@
+# Publishes the version in package.json to the VS Code Marketplace by Trusted Publishing: the run
+# proves itself with GitHub's OIDC token and the Marketplace hands back a credential that lasts
+# 15 minutes, so no VSCE_PAT is stored (Azure DevOps retires global PATs on 2027-01-27, put back from
+# 2026-12-01: https://devblogs.microsoft.com/devops/retirement-of-global-personal-access-tokens-in-azure-devops).
+#
+# Why --oidc and not --azure-credential through an Entra app registration: Microsoft documents
+# Trusted Publishing as the road for GitHub Actions, and Entra ID only for Azure Pipelines, with a
+# managed identity added to the publisher by a resource ID read from Azure DevOps — no step for a
+# bare app registration, and nothing for this repo to keep in Azure
+# (https://code.visualstudio.com/api/working-with-extensions/publishing-extension#secure-automated-publishing-to-visual-studio-marketplace).
+# How @vscode/vsce 4.0.0 (package-lock.json) does it, read from its source:
+#   out/main.js:172      `publish --oidc`, conflicting with --pat and --azure-credential (hidden from --help)
+#   out/publish.js:78,141 with --packagePath, the .vsix's manifest is read and its publisher signs in
+#   out/publish.js:275   --oidc → getOIDCCredential(publisher); it never falls back to a PAT
+#   out/oidc.js:6,25     GitHub's token is asked for audience `marketplace.visualstudio.com`
+#   out/oidc.js:51       exchanged once at <marketplace>/_apis/gallery/token for {publisherName}
+#   (the road not taken: out/auth.js:6,11 — --azure-credential reads Azure's credential chain, the
+#   CLI's login included, for resource 499b84ac-1321-427f-aa17-267ca6975798, Azure DevOps.)
+#
+# It runs only in the public twin, 220labs/sheepfold, from main. The Marketplace's Trusted
+# Publishing policy on the 220labs publisher names this file and the `marketplace` environment
+# (deployments from main only; scripts/marketplace-oidc.sh makes it and prints the policy's
+# fields), so the environment is what keeps a `claude/publish/*` branch from publishing. In the
+# private repo both jobs are skipped.
+#
+# Two jobs, so only the publish step can mint the OIDC token: `npm ci` and the check run
+# dev-dependency code, which never gets `id-token: write`. The `.vsix` is built here, so the
+# Marketplace gets CI's build of the version, made the way openvsx.yml makes its own (each run
+# builds its own, from main as it stands when dispatched).
+#
+# Started by hand on a release (AGENTS.md, the live line), never on push; openvsx.yml after it:
+#   gh workflow run marketplace.yml --repo 220labs/sheepfold --ref main
+name: marketplace
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: marketplace
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == '220labs/sheepfold' && github.ref == 'refs/heads/main'
+    # Hosted, as a literal: these jobs run only in the public twin, and the publish job holds an
+    # OIDC token, so no inherited CI_RUNS_ON variable may route it to a self-hosted runner.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: a scratch global git config, so the host user's identity stays untouched (HOME stays real, for macOS Chrome and the user site)
+        run: echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # The check also runs @vscode/vsce 4.0.0, which requires Node 22 or later.
+          node-version: 22
+      - name: check and package
+        run: npm ci && npm run check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: sheepfold-*.vsix
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: github.repository == '220labs/sheepfold' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: marketplace
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: a scratch global git config, so the host user's identity stays untouched (HOME stays real, for macOS Chrome and the user site)
+        run: echo "GIT_CONFIG_GLOBAL=$RUNNER_TEMP/gitconfig" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: vsix
+      - uses: actions/setup-node@v4
+        with:
+          # @vscode/vsce 4.0.0 needs node 22 or later (its package.json, engines).
+          node-version: 22
+      - name: publish
+        # No install scripts: vsce's dependencies arrive fresh here, beside the OIDC token. The
+        # same version the check packages with, pinned. The first run here is the proof that it
+        # runs without them on ubuntu (a `vsce publish` probe on a laptop is a release attempt).
+        env:
+          npm_config_ignore_scripts: 'true'
+        run: npx --yes @vscode/vsce@4.0.0 publish --oidc --packagePath sheepfold-*.vsix
