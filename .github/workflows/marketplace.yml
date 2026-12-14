@@ -8,12 +8,15 @@
 # managed identity added to the publisher by a resource ID read from Azure DevOps — no step for a
 # bare app registration, and nothing for this repo to keep in Azure
 # (https://code.visualstudio.com/api/working-with-extensions/publishing-extension#secure-automated-publishing-to-visual-studio-marketplace).
-# How @vscode/vsce 4.0.0 (package-lock.json) does it, read from its source:
-#   out/main.js:172      `publish --oidc`, conflicting with --pat and --azure-credential (hidden from --help)
+# How @vscode/vsce 4.1.1 (package-lock.json) does it, read from its source. 4.0.0 cannot: its exchange
+# sends no api-version, and the Marketplace answers 400 "No api-version was supplied" (this
+# workflow's first run, 2026-12-13); 4.1.1 asks for api-version=7.2-preview.1.
+#   out/main.js:172      `publish --oidc`, conflicting with --pat and --azure-credential (in --help since 4.1.1)
 #   out/publish.js:78,141 with --packagePath, the .vsix's manifest is read and its publisher signs in
-#   out/publish.js:275   --oidc → getOIDCCredential(publisher); it never falls back to a PAT
-#   out/oidc.js:6,25     GitHub's token is asked for audience `marketplace.visualstudio.com`
-#   out/oidc.js:51       exchanged once at <marketplace>/_apis/gallery/token for {publisherName}
+#   out/publish.js:276   --oidc → getOIDCCredential(publisher); it never falls back to a PAT
+#   out/oidc.js:7,26     GitHub's token is asked for audience `marketplace.visualstudio.com`
+#   out/oidc.js:52,56    exchanged once at <marketplace>/_apis/gallery/token?api-version=7.2-preview.1
+#                        with `Authorization: FederatedToken` (4.0.0 sent Bearer and no api-version)
 #   (the road not taken: out/auth.js:6,11 — --azure-credential reads Azure's credential chain, the
 #   CLI's login included, for resource 499b84ac-1321-427f-aa17-267ca6975798, Azure DevOps.)
 #
@@ -51,7 +54,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          # The check also runs @vscode/vsce 4.0.0, which requires Node 22 or later.
+          # The check also runs @vscode/vsce 4.1.1, which requires Node 22 or later.
           node-version: 22
       - name: check and package
         run: npm ci && npm run check
@@ -77,12 +80,12 @@ jobs:
           name: vsix
       - uses: actions/setup-node@v4
         with:
-          # @vscode/vsce 4.0.0 needs node 22 or later (its package.json, engines).
+          # @vscode/vsce 4.1.1 needs node 22 or later (its package.json, engines).
           node-version: 22
       - name: publish
         # No install scripts: vsce's dependencies arrive fresh here, beside the OIDC token. The
-        # same version the check packages with, pinned. The first run here is the proof that it
-        # runs without them on ubuntu (a `vsce publish` probe on a laptop is a release attempt).
+        # same version the check packages with, pinned (a unit test holds it to the lock). The
+        # 2026-12-13 run (4.0.0) showed npx runs without them on ubuntu as far as the exchange.
         env:
           npm_config_ignore_scripts: 'true'
-        run: npx --yes @vscode/vsce@4.0.0 publish --oidc --packagePath sheepfold-*.vsix
+        run: npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath sheepfold-*.vsix

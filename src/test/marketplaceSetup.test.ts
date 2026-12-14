@@ -187,3 +187,16 @@ test('gh logging to stderr on a successful read changes nothing', { skip }, () =
   assert.match(r.out, /ok: environment marketplace/);
   assert.equal(r.calls.filter(c => c.includes('deployment-branch-policies')).every(c => c.startsWith('api --hostname github.com --paginate ')), true, 'every page of policies is read');
 });
+
+// The publish step names vsce by hand (`npx --yes @vscode/vsce@X`), and its comment promises the
+// version the check packages with. A lock moved alone (an `npm install`, a bot) would break that
+// promise silently; 4.0.0 → 4.1.1 had to change both by hand (2026-12-13).
+test('marketplace.yml publishes with the vsce version package-lock.json resolves', () => {
+  const root = path.join(__dirname, '..', '..');
+  const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'marketplace.yml'), 'utf8');
+  const pins = [...workflow.matchAll(/@vscode\/vsce@(\d+\.\d+\.\d+)/g)].map((m) => m[1]);
+  assert.ok(pins.length > 0, 'marketplace.yml names no pinned @vscode/vsce');
+  const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  const locked = lock.packages['node_modules/@vscode/vsce'].version;
+  for (const pin of pins) assert.equal(pin, locked);
+});
