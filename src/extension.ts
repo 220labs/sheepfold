@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { readsJobNames, rowName } from './jobs';
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
@@ -38,6 +39,8 @@ import {
   firstLine,
   groupSessions,
   iconState,
+  isActive,
+  lastActive,
   isLocal,
   refreshDelaySeconds,
   MachineLabel,
@@ -52,7 +55,7 @@ import {
   nudgeFor,
   nudgeText,
   parseSessions,
-  quietLine,
+  countLine,
   resumeWithRetry,
   samePending,
   rememberStates,
@@ -63,6 +66,7 @@ import {
   resolveModelStyle,
   sessionDescription,
   sessionLabel,
+  worktreeName,
   sshFolderUri,
   tooltipFields,
 } from './model';
@@ -82,7 +86,7 @@ import {
   writePendingOverSsh,
 } from './local';
 import { effortGlyph, gait, markFile, modelFamily, restOpacity } from './marks';
-import { EXTRA_SOURCES, KeptPage, SourceFailure, cliEnv, plainArgs, readPages } from './pages';
+import { EXTRA_SOURCES, KeptPage, NEEDS_MAX_MS, SourceFailure, cliEnv, plainArgs, readPages } from './pages';
 import { HelmNote, LinkHost, REGATTA_ID, REGATTA_LISTED, RegattaLink } from './regattaLink';
 import { Query, findMatch, isSearching, parseQuery, resultLine } from './search';
 import { LinkServer, startLinkServer } from './linkServer';
@@ -207,6 +211,8 @@ class SessionsProvider implements vscode.WebviewViewProvider {
   // What regatta's helm says about rows (stalled, a skipper), by session id, from the Regatta
   // extension (src/regattaLink.ts); empty without it.
   private helmNotes: ReadonlyMap<string, HelmNote> = new Map();
+  /** The Regatta extension is installed: its runs' names are read (src/jobs.ts). */
+  private regatta = false;
   private now = Date.now();
   private query: Query = { kind: 'none' };
   /** The rows the bar leaves, by the field that matched; empty when it leaves them all. */
@@ -325,8 +331,9 @@ class SessionsProvider implements vscode.WebviewViewProvider {
   }
 
   /** The link calls this only when the notes or Regatta's presence changed, so every call repaints. */
-  setHelmNotes(notes: ReadonlyMap<string, HelmNote>): void {
+  setHelmNotes(notes: ReadonlyMap<string, HelmNote>, regatta: boolean): void {
     this.helmNotes = notes;
+    this.regatta = regatta;
     this.rebuild();
   }
 
@@ -360,6 +367,8 @@ class SessionsProvider implements vscode.WebviewViewProvider {
       isDispatched: (s: Session) => this.classes.get(s.sessionId)?.dispatched ?? false,
       // The CLI's parent_id works across machines; a local link file covers a CLI without it.
       parentOf: (s: Session) => s.parentId ?? this.parents.get(s.sessionId) ?? null,
+      groupByBranch: settings().get<boolean>('groupByBranch', true),
+      jobNames: readsJobNames(settings().get<unknown>('jobNames'), this.regatta),
     };
     this.groups = groupSessions(this.sessions, {
       ...options,
@@ -406,7 +415,7 @@ class SessionsProvider implements vscode.WebviewViewProvider {
     const nodes: ViewNode[] = welcome
       ? []
       : buildNodes(searching ? this.found : this.groups, {
-          row: (s, g, kids) => this.row(s, kids, view.webview),
+          row: (s, g, kids) => this.row(s, g.key, kids, view.webview),
           matched: searching ? this.hits : undefined,
         });
     void view.webview.postMessage({
@@ -419,7 +428,7 @@ class SessionsProvider implements vscode.WebviewViewProvider {
       welcome,
       smooth,
       link: this.missing ? 'unknown' : this.checking ? 'checking' : this.connection.link,
-      linkTitle: this.missing ? '' : this.connection.title,
+      linkTitle: this.missing ? '' : this.checking ? 'Refreshing…' : this.connection.title,
       stale: this.connection.stale,
       hoverDelay: vscode.workspace.getConfiguration('workbench').get<number>('hover.delay'),
     });
@@ -508,8 +517,10 @@ class SessionsProvider implements vscode.WebviewViewProvider {
     this.parents = this.links.read();
     // `previous` outlives a failure, so what changed across one still nudges; a copy's states are old.
     this.nudge = this.loaded && !this.connection.fromCopy ? nudgeFor(this.previous, parsed.sessions) : null;
-    // Rows missing from this refresh are remembered for a day of their own age (rememberStates).
-    this.previous = rememberStates(this.previous, parsed.sessions, this.now - 24 * 60 * 60 * 1000);
+    // Rows missing from this refresh are remembered as long as a page may bring them back
+    // (rememberStates): the needs-you page reaches back NEEDS_MAX_MS, and a row it returns after a
+    // miss must not nudge again as new.
+    this.previous = rememberStates(this.previous, parsed.sessions, this.now - NEEDS_MAX_MS);
     this.classes = new Map();
     for (const s of parsed.sessions) {
       const here = isLocal(s.machine, hostname, localMachines, cliMachine);
@@ -618,14 +629,21 @@ class SessionsProvider implements vscode.WebviewViewProvider {
   }
 
   /** A session's row: what used to be its TreeItem. */
-  private row(s: Session, kids: number, webview: vscode.Webview): RowParts {
+  private row(s: Session, project: string, kids: readonly Session[], webview: vscode.Webview): RowParts {
     const c = this.classOf(s);
     const { hostname, localMachines } = localOptions();
     const local = isLocal(s.machine, hostname, localMachines, cliMachine);
     const note = this.helmNotes.get(s.sessionId);
     const style = modelStyle();
+    const label = sessionLabel(s, c?.firstUser);
+    const named = readsJobNames(settings().get<unknown>('jobNames'), this.regatta)
+      ? rowName(s, label, project, label === worktreeName(s.cwd))
+      : { label };
+    const card = hoverFor(s, c, thisMachine(), this.now, kids.length, note);
+    // The emoji's words, for a sighted user too: the card's first field.
+    const hover = 'verb' in named ? { ...card, fields: [['Kind', named.verb.words] as const, ...card.fields] } : card;
     return {
-      label: sessionLabel(s, c?.firstUser),
+      ...named,
       glyph: (style === 'glyph' && effortGlyph(s.model, s.effort)) || undefined,
       rest: restOpacity(iconState(s)),
       description: [
@@ -637,15 +655,18 @@ class SessionsProvider implements vscode.WebviewViewProvider {
           this.showHosts ? (s.machine ? machineName(s.machine) : thisMachine()) : null,
           style,
           this.labeler(),
+          // A row at rest says when its work was last active, which is what it is sorted by.
+          isActive(s) ? s.lastAt : lastActive(s, kids),
         ),
+        kids.length ? `+${kids.length}` : null,
         note?.word,
       ]
         .filter(Boolean)
         .join(' · '),
       icon: viewIcon(s, webview),
       // A saved list's "working" may be days old: the mark says so by holding still.
-      gait: iconState(s) === 'working' && !this.connection.fromCopy ? gait(s.sessionId) : undefined,
-      hover: hoverFor(s, c, thisMachine(), this.now, kids, note),
+      gait: iconState(s) === 'working' && !s.quiet && !this.connection.fromCopy ? gait(s.sessionId) : undefined,
+      hover,
       context: {
         webviewSection: 'session',
         sessionId: s.sessionId,
@@ -671,7 +692,7 @@ function pageHtml(webview: vscode.Webview, media: vscode.Uri): string {
 <link rel="stylesheet" href="${css}"></head>
 <body>
 <div class="bar"><input id="search" class="search" type="text" spellcheck="false" placeholder="Search sessions, or /pattern/" title="Search every field of a session: title, id, branch, folder, model, machine…"></div>
-<div class="status"><span id="line" class="line"></span><button id="link" class="link unknown" type="button"><svg class="bars" viewBox="0 0 13 11" width="13" height="11"><rect x="0" y="7" width="3" height="4" rx=".6"/><rect x="5" y="4" width="3" height="7" rx=".6"/><rect x="10" y="0" width="3" height="11" rx=".6"/><line class="cut" x1="0.5" y1="10.5" x2="12.5" y2="0.5"/></svg><span class="words"><span class="word online">Online</span><span class="word reconnecting">Reconnecting</span><span class="word offline">Offline</span><span class="word checking">Checking</span></span></button></div>
+<div class="status"><button id="link" class="link unknown" type="button"><svg class="bars" viewBox="0 0 13 11" width="13" height="11"><rect x="0" y="7" width="3" height="4" rx=".6"/><rect x="5" y="4" width="3" height="7" rx=".6"/><rect x="10" y="0" width="3" height="11" rx=".6"/><line class="cut" x1="0.5" y1="10.5" x2="12.5" y2="0.5"/></svg></button><span id="line" class="line"></span></div>
 <div class="listbox"><div id="list" class="list" role="tree" data-vscode-context='{"preventDefaultContextMenuItems":true}'></div><div id="ghosts" class="ghosts"></div></div>
 <div id="hover" class="hover" role="tooltip" hidden></div>
 <template id="logo">${logo}</template>
@@ -685,7 +706,8 @@ let marksDir: vscode.Uri | undefined;
 /** The row's model mark in its state's look (src/marks.ts), one file per theme kind. */
 function iconFor(s: Session): vscode.TreeItem['iconPath'] {
   const family = modelFamily(s.model, s.source);
-  const look = iconState(s);
+  // A quiet working row holds still, as in the view (its gait): it may have died.
+  const look = s.quiet ? 'still' : iconState(s);
   if (!marksDir) return new vscode.ThemeIcon('circle-outline');
   return {
     light: vscode.Uri.joinPath(marksDir, markFile(family, look, 'light')),
@@ -725,7 +747,7 @@ function remoteFor(s: Session) {
 
 function hoverFor(s: Session, c: Classification | undefined, here: string, now: number, started = 0, note?: HelmNote): ViewHover {
   const lines: string[] = [];
-  if (started > 0) lines.push(`Started ${started === 1 ? '1 session' : `${started} sessions`}, nested below.`);
+  if (started > 0) lines.push(`${started === 1 ? '1 more session' : `${started} more sessions`} below: started by this one, or on the same branch.`);
   if (note) lines.push(note.line);
   if (c) lines.push(clickHint(c, s, remoteFor(s) !== null, resumeEnabled()));
   const title = sessionLabel(s, c?.firstUser);
@@ -1438,8 +1460,8 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
     const { needsYou } = tally(groups);
     const tip = badgeTooltip(needsYou);
     badgeView.badge = tip ? { value: needsYou, tooltip: tip } : undefined;
-    // Rows gone stale must not go on saying all is quiet.
-    provider.line = triedLine(provider.triedAt, provider.connection, Date.now()) ?? (groups.length ? provider.connection.staleLine(Date.now()) : null) ?? quietLine(groups);
+    // Rows gone stale must not go on looking current: the stale line wins over the counts.
+    provider.line = triedLine(provider.triedAt, provider.connection, Date.now()) ?? (groups.length ? provider.connection.staleLine(Date.now()) : null) ?? countLine(groups);
     provider.post(true);
     if (provider.nudge && settings().get<boolean>('nudges', true)) showNudge(provider.nudge);
     sessionsChanged.fire();
@@ -1591,7 +1613,7 @@ export function activate(context: vscode.ExtensionContext): SheepfoldApi {
   // Every offer to add Regatta also keys on its listing being there (REGATTA_LISTED).
   void vscode.commands.executeCommand('setContext', 'sheepfold.regattaListed', REGATTA_LISTED);
   const link = new RegattaLink(host, () => {
-    provider.setHelmNotes(link.notes);
+    provider.setHelmNotes(link.notes, link.installed);
     // The Add item and the walkthrough step key on it.
     void vscode.commands.executeCommand('setContext', 'sheepfold.regatta', link.installed);
   });

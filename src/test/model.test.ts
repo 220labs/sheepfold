@@ -183,7 +183,7 @@ test('a repo-less worktree row merges with its repo group', () => {
   assert.equal(groups[0].sessions.length, 2);
 });
 
-test('inside a group: needs_you, working, idle, done, then newest first', () => {
+test('inside a group: needs_you, working, then everything at rest by when it was last active', () => {
   const groups = groupSessions(
     [
       mk({ sessionId: 'done', state: 'done', lastAt: NOW - MIN }),
@@ -194,7 +194,7 @@ test('inside a group: needs_you, working, idle, done, then newest first', () => 
     ],
     { now: NOW, hideDoneAfterHours: 24 },
   );
-  assert.deepEqual(groups[0].sessions.map((s) => s.sessionId), ['need', 'work', 'idle-new', 'idle-old', 'done']);
+  assert.deepEqual(groups[0].sessions.map((s) => s.sessionId), ['need', 'work', 'done', 'idle-new', 'idle-old']);
 });
 
 test('a group with no active session starts collapsed, one with a working session expanded', () => {
@@ -221,7 +221,7 @@ test('group description counts the non-done states', () => {
     ],
     { now: NOW, hideDoneAfterHours: 24 },
   );
-  assert.equal(groups[0].description, '1 needs you · 2 working');
+  assert.equal(groups[0].description, '1 wait · 2 work');
 });
 
 test('done sessions older than the limit are hidden; 0 shows all', () => {
@@ -455,10 +455,10 @@ test('empty rows are hidden by default; a group of only empty rows disappears; c
   const hidden = groupSessions(rows, { now: NOW, hideDoneAfterHours: 24, exclude: excludeEmpty(classes, false) });
   assert.deepEqual(hidden.map((g) => g.key), ['app']);
   assert.deepEqual(hidden[0].sessions.map((s) => s.sessionId), ['n1']);
-  assert.equal(hidden[0].description, '1 needs you');
+  assert.equal(hidden[0].description, '1 wait');
   const shown = groupSessions(rows, { now: NOW, hideDoneAfterHours: 24, exclude: excludeEmpty(classes, true) });
   assert.equal(shown.length, 2);
-  assert.equal(shown.find((g) => g.key === 'app')?.description, '1 needs you · 1 working');
+  assert.equal(shown.find((g) => g.key === 'app')?.description, '1 wait · 1 work');
 });
 
 test('parseSessions reads turns', () => {
@@ -777,7 +777,7 @@ test('isActive respects stale', () => {
 
 const ids = (l: Session[]) => l.map((s) => s.sessionId);
 
-test('buildBucket: all active rows, capped inactive rows (idle before done), "N more…"', () => {
+test('buildBucket: all active rows, capped inactive rows (newest first, idle or done), "N more…"', () => {
   const rows = [
     mk({ sessionId: 'w1', state: 'working', lastAt: NOW - 9 * MIN }),
     mk({ sessionId: 'n1', state: 'needs_you', lastAt: NOW - 20 * MIN }),
@@ -789,7 +789,7 @@ test('buildBucket: all active rows, capped inactive rows (idle before done), "N 
   ];
   const b = buildBucket(rows, 3);
   assert.deepEqual(ids(b.active), ['n1', 'w1']);
-  assert.deepEqual(ids(b.inactive), ['i1', 'i2', 'i3'], 'stale counts as idle; idle before done');
+  assert.deepEqual(ids(b.inactive), ['d1', 'i1', 'i2'], 'what just ended leads; stale counts as idle');
   assert.equal(b.hidden, 2);
   assert.deepEqual(b.more, { kind: 'more', count: 2 });
   assert.equal(moreLabel(b.more!), '2 more in the fold…');

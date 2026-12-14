@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import { processStarts, readLiveSessions } from '../local';
 import {
   LOST_GRACE_MS,
+  QUIET_MAX_MS,
   WAITING_MAX_MS,
   LiveSession,
   Session,
@@ -18,7 +19,7 @@ import {
   newLivenessMemory,
   nudgeFor,
   parseSessions,
-  quietLine,
+  countLine,
   sessionDescription,
   stateMap,
   stateWords,
@@ -175,7 +176,7 @@ test('a lost session does not nudge as finished; a waiting one that ends does', 
   assert.deepEqual(nudge?.sessions.map((s) => s.sessionId), ['a']);
 });
 
-test('idle rows under an hour old stay above the fold, whatever the cap; older ones and done rows fold', () => {
+test('rows active in the last hour stay above the fold, whatever the cap, ended ones too; older ones fold', () => {
   const rows = [
     mk('i1', { lastAt: NOW - 5 * MIN }),
     mk('i2', { lastAt: NOW - 20 * MIN }),
@@ -185,17 +186,17 @@ test('idle rows under an hour old stay above the fold, whatever the cap; older o
     mk('d1', { state: 'done', lastAt: NOW - MIN }),
   ];
   const b = buildBucket(rows, 3, { now: NOW });
-  assert.deepEqual(b.inactive.map((s) => s.sessionId), ['i1', 'i2', 'i3', 'i4']);
-  assert.equal(b.hidden, 2);
+  assert.deepEqual(b.inactive.map((s) => s.sessionId), ['d1', 'i1', 'i2', 'i3', 'i4']);
+  assert.equal(b.hidden, 1);
   assert.deepEqual(buildBucket(rows, 3).inactive.length, 3, 'without a clock, the plain cap');
   // Through groupSessions, which passes its clock.
   const [g] = groupSessions(rows, { now: NOW, hideDoneAfterHours: 24, inactivePerGroup: 3 });
-  assert.deepEqual(g.interactive.inactive.map((s) => s.sessionId), ['i1', 'i2', 'i3', 'i4']);
+  assert.deepEqual(g.interactive.inactive.map((s) => s.sessionId), ['d1', 'i1', 'i2', 'i3', 'i4']);
 });
 
-test('the quiet line counts waiting sessions beside working ones', () => {
+test('the count line counts a session waiting on its own work as work', () => {
   const groups = groupSessions([mk('w', { state: 'working' }), mk('x', { state: 'waiting', background: 1 })], { now: NOW, hideDoneAfterHours: 24 });
-  assert.equal(quietLine(groups), 'Nothing needs you · 1 working · 1 waiting');
+  assert.equal(countLine(groups), '2 work');
 });
 
 test('readLiveSessions: running processes only, one read per shared folder, a parked window counted as running', () => {
@@ -262,4 +263,23 @@ test("processStarts reads a pid's start in procStart's own shape (UTC, ps -o lst
   }
   // A ps that printed no process says nothing, rather than "none of them runs".
   assert.equal(processStarts([2 ** 22 + 12345]), null);
+});
+
+test('a working session not heard from for a while is quiet, still active; past QUIET_MAX_MS it is idle', () => {
+  const { sessions } = parseSessions(
+    list([
+      { session_id: 'long-command', state: 'working', stale: true, last_at: NOW - 40 * MIN },
+      { session_id: 'gone', state: 'working', stale: true, last_at: NOW - QUIET_MAX_MS },
+      { session_id: 'busy', state: 'working', stale: false, last_at: NOW - MIN },
+    ]),
+  );
+  assert.deepEqual(sessions.map((s) => isActive(s)), [true, false, true]);
+  assert.deepEqual(sessions.map((s) => s.quiet === true), [true, false, false]);
+  assert.match(stateWords(sessions[0]), /^working, nothing heard for a while/);
+});
+
+test("Claude Code's own status settles a quiet row of this machine", () => {
+  const quiet = (id: string) => mk(id, { state: 'working', quiet: true, lastAt: NOW - 40 * MIN });
+  const rows = applyLiveness([quiet('b'), quiet('i'), quiet('w')], reg([['b', 'busy'], ['i', 'idle'], ['w', 'waiting']]), () => true, NOW, newLivenessMemory());
+  assert.deepEqual(rows.map((s) => [s.state, s.quiet]), [['working', false], ['idle', false], ['needs_you', false]]);
 });

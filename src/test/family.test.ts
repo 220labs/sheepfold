@@ -12,7 +12,7 @@ import {
   nestChildren,
   nudgeFor,
   nudgeText,
-  quietLine,
+  countLine,
   refreshDelaySeconds,
   rootOf,
   rememberStates,
@@ -72,7 +72,7 @@ test('nestChildren: children sorted active first, keyed by their root', () => {
   const rows = [mk('p'), mk('k1', { state: 'done' }), mk('k2', { state: 'working' }), mk('k3', { state: 'idle' })];
   const kids = nestChildren(rows, links({ k1: 'p', k2: 'k1', k3: 'p' }));
   assert.deepEqual([...kids.keys()], ['p']);
-  assert.deepEqual(kids.get('p')!.map((s) => s.sessionId), ['k2', 'k3', 'k1']);
+  assert.deepEqual(kids.get('p')!.map((s) => s.sessionId), ['k2', 'k1', 'k3'], 'active first, then as given: ended and idle are equals, both at the same age');
   assert.equal(nestChildren(rows).size, 0, 'no links: nothing nested');
 });
 
@@ -92,7 +92,7 @@ test('groupSessions: a child leaves the buckets and nests under its parent, in a
   assert.deepEqual(ids(groupLayout(g)), ['p', 'x', 'more']);
   assert.deepEqual(ids(childLayout(g, 'p')), ['k']);
   assert.equal(g.activeCount, 1, 'the nested working row counts');
-  assert.equal(g.description, '1 working · 3 idle');
+  assert.equal(g.description, '1 work · 3 idle');
   assert.equal(g.collapsed, false);
 });
 
@@ -138,18 +138,19 @@ test('refreshDelaySeconds: hidden polls at most once a minute; a bad setting is 
   assert.equal(refreshDelaySeconds(NaN, false), 60);
 });
 
-test('tally, badgeTooltip and quietLine summarise every row, nested ones included', () => {
+test('tally, badgeTooltip and countLine summarise every row, nested ones included', () => {
   const rows = [mk('p'), mk('k', { state: 'needs_you' }), mk('w', { state: 'working' }), mk('s', { state: 'working', stale: true })];
   const groups = groupSessions(rows, { now: NOW, hideDoneAfterHours: 24, parentOf: links({ k: 'p' }) });
-  assert.deepEqual(tally(groups), { needsYou: 1, working: 1, waiting: 0 });
+  assert.deepEqual(tally(groups), { needsYou: 1, working: 1, waiting: 0, idle: 2 });
   assert.equal(badgeTooltip(1), '1 session needs you');
   assert.equal(badgeTooltip(3), '3 sessions need you');
   assert.equal(badgeTooltip(0), null);
-  assert.equal(quietLine(groups), null, 'the badge says it');
+  assert.equal(countLine(groups), '1 wait · 1 work · 2 idle', 'even beside the badge');
   const calm = groupSessions([mk('w', { state: 'working' })], { now: NOW, hideDoneAfterHours: 24 });
-  assert.equal(quietLine(calm), 'Nothing needs you · 1 working');
-  assert.equal(quietLine(groupSessions([mk('i')], { now: NOW, hideDoneAfterHours: 24 })), 'All quiet in the fold: nothing needs you.');
-  assert.equal(quietLine([]), null);
+  assert.equal(countLine(calm), '1 work', 'a zero is left out');
+  assert.equal(countLine(groupSessions([mk('i')], { now: NOW, hideDoneAfterHours: 24 })), '1 idle');
+  assert.equal(countLine(groupSessions([mk('d', { state: 'done' })], { now: NOW, hideDoneAfterHours: 24 })), null, 'nothing to count');
+  assert.equal(countLine([]), null);
 });
 
 test('nudgeFor: only changes since a seen state; needing you wins over finishing', () => {

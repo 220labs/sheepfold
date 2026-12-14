@@ -2,7 +2,7 @@
   "name": "sheepfold",
   "displayName": "sheepfold",
   "description": "Your coding-agent sessions from spacesheep, in a VS Code sidebar, the ones that need you first. Needs spacesheep Pro.",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "publisher": "220labs",
   "license": "MIT",
   "repository": {
@@ -411,6 +411,26 @@
           "type": "boolean",
           "default": true,
           "description": "Show a status-bar nudge for 15 seconds when a session starts needing you or finishes. A click goes to it."
+        },
+        "sheepfold.groupByBranch": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the sessions of one branch as one row (a build, its reviews, its retries), the rest folded under it. main, master and other shared branches are never grouped."
+        },
+        "sheepfold.jobNames": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ],
+          "enumDescriptions": [
+            "On while the Regatta extension is installed.",
+            "Always.",
+            "Never: titles show as they are."
+          ],
+          "default": "auto",
+          "description": "Read session names like build-login as a kind and a topic: the kind is drawn as an emoji, the topic in plain words. With sheepfold.groupByBranch, such a run also folds under its branch's row, behind the work it reviews."
         },
         "sheepfold.modelStyle": {
           "type": "string",

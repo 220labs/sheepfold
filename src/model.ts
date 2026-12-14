@@ -1,6 +1,7 @@
 // Pure logic for Sheepfold: parsing the CLI's output, grouping, sorting, local/remote and URL
 // building. Never imports `vscode`, so `node --test` covers it without an editor.
 
+import { INJECTED_ASK, isLooker, parseJobName } from './jobs';
 import { effortInModel, modelName } from './marks';
 
 /**
@@ -34,6 +35,11 @@ export interface Session {
   lastAt: number;
   lastTool: string | null;
   stale: boolean;
+  /**
+   * Working, but not heard from for a while (`settleState`): most often inside one long command, a
+   * build or a test run. Active, its mark held still.
+   */
+  quiet?: boolean;
   /** Background tasks still running at the last stop, as the CLI reports them; null when it does not say. */
   background: number | null;
   /** How a finished session ended; null while it runs or when nothing says. */
@@ -51,7 +57,7 @@ export interface Session {
 /** A cap-able list: the active rows, the inactive rows that are shown, and the "N more…" row. */
 export interface Bucket {
   active: Session[];
-  /** Inactive rows shown (idle before done, newest first), after the cap. */
+  /** Inactive rows shown (newest first), after the cap. */
   inactive: Session[];
   /** Inactive rows the cap hides. */
   hidden: number;
@@ -98,6 +104,10 @@ export interface ListOptions {
   isDispatched?: (s: Session) => boolean;
   /** The id of the session that started this one (see `readChildLinks`), or null. */
   parentOf?: (s: Session) => string | null;
+  /** Fold the sessions of one branch under the one that stands for it (`foldJobs`). */
+  groupByBranch?: boolean;
+  /** Whether `<verb>-<topic>` titles are read as a launcher's jobs (`readsJobNames`). */
+  jobNames?: boolean;
 }
 
 export interface RemoteOptions {
@@ -241,10 +251,17 @@ export function parseSessions(text: string): { sessions: Session[]; now: number 
 /**
  * What the CLI's fields mean together: an idle session with background tasks running is waiting,
  * and a finished one takes its digest's verdict as its outcome. In place.
+ * A working one spacesheep calls stale is quiet for `QUIET_MAX_MS`, and idle only after: spacesheep
+ * says stale after some twenty minutes without an event, which one long command passes easily. On
+ * 2026-12-12 half of one fleet's running builds read idle for it.
  * Waiting lapses to idle after `WAITING_MAX_MS` of silence: the count is the session's last word,
  * and a session on a machine that died never says another (with no clock, it does not lapse).
  */
 export function settleState(s: Session, digest: unknown, now: number | null = null): void {
+  if (s.state === 'working' && s.stale && now !== null && now - s.lastAt < QUIET_MAX_MS) {
+    s.stale = false;
+    s.quiet = true;
+  }
   if (s.state === 'idle' && (s.background ?? 0) > 0 && (now === null || now - s.lastAt < WAITING_MAX_MS)) s.state = 'waiting';
   if (s.state !== 'done' || typeof digest !== 'string') return;
   try {
@@ -274,6 +291,9 @@ export interface LiveSessions {
 
 /** Silent this long before a missing process counts: a session registers as it starts, but not before. */
 export const LOST_GRACE_MS = 2 * 60_000;
+
+/** How long a working session may say nothing before it reads idle. */
+export const QUIET_MAX_MS = 3 * 60 * 60_000;
 
 /** How long an idle session's background count keeps it waiting without a word from it. */
 export const WAITING_MAX_MS = 6 * 60 * 60_000;
@@ -325,7 +345,7 @@ export function applyLiveness(
     }
   }
   if (!live && memory.lost.size === 0) return sessions;
-  const lostRow = (s: Session): Session => ({ ...s, state: 'done', stale: false, outcome: 'lost' });
+  const lostRow = (s: Session): Session => ({ ...s, state: 'done', stale: false, quiet: false, outcome: 'lost' });
   return sessions.map((s) => {
     if (s.state === 'done' || s.source !== 'claude-code' || !isHere(s)) return s;
     const verdict = memory.lost.get(s.sessionId);
@@ -351,11 +371,11 @@ export function applyLiveness(
       memory.lost.set(s.sessionId, s.lastAt);
       return lostRow(s);
     }
-    if (!s.stale) return s;
-    if (proc.status === 'busy') return { ...s, state: s.state === 'idle' ? 'idle' : 'working', stale: false };
-    if (proc.status === 'idle') return { ...s, state: (s.background ?? 0) > 0 ? 'waiting' : 'idle', stale: false };
+    if (!s.stale && !s.quiet) return s;
+    if (proc.status === 'busy') return { ...s, state: s.state === 'idle' ? 'idle' : 'working', stale: false, quiet: false };
+    if (proc.status === 'idle') return { ...s, state: (s.background ?? 0) > 0 ? 'waiting' : 'idle', stale: false, quiet: false };
     // Claude Code's `waiting` is a dialog or input it waits on the person for.
-    if (proc.status === 'waiting') return { ...s, state: 'needs_you', stale: false };
+    if (proc.status === 'waiting') return { ...s, state: 'needs_you', stale: false, quiet: false };
     return s;
   });
 }
@@ -380,17 +400,20 @@ export function projectKey(s: Pick<Session, 'repo' | 'cwd'>): string {
 }
 
 /**
- * State first (needs you, working, waiting, idle, done), then newest. Idle stays above done (the
- * owner, 2026-11-25): a session idle for hours is one to look at, and one whose process is gone
- * is done (`applyLiveness`), so what stays idle is really waiting at its prompt.
+ * Active rows by state (needs you, working, waiting), then everything at rest by when it was last
+ * active, idle and finished alike (the owner, 2026-12-12: a build that just ended belongs near the
+ * top; until then idle always sat above done).
  */
 export function compareSessions(a: Session, b: Session): number {
-  const d = STATE_ORDER.indexOf(iconState(a)) - STATE_ORDER.indexOf(iconState(b));
-  return d !== 0 ? d : b.lastAt - a.lastAt;
+  return stateRank(a) - stateRank(b) || b.lastAt - a.lastAt;
 }
 
-/** An idle row this recent always shows above the fold, whatever the cap (the owner, 2026-11-25). */
-export const RECENT_IDLE_MS = 60 * 60_000;
+function stateRank(s: Session): number {
+  return isActive(s) ? STATE_ORDER.indexOf(iconState(s)) : STATE_ORDER.length;
+}
+
+/** A row at rest this recent always shows above the fold, whatever the cap. */
+export const RECENT_MS = 60 * 60_000;
 
 /** Drop excluded rows and `done` sessions older than the limit (0 keeps all done ones). */
 export function visibleSessions(sessions: Session[], opts: ListOptions): Session[] {
@@ -407,14 +430,10 @@ export function isActive(s: Pick<Session, 'state' | 'stale'>): boolean {
   return st === 'needs_you' || st === 'working' || st === 'waiting';
 }
 
+/** A project row's description: its counts, in the line's words (`countWords`). */
 export function groupDescription(sessions: Session[]): string {
-  const parts: string[] = [];
-  for (const state of STATE_ORDER) {
-    if (state === 'done') continue;
-    const n = sessions.filter((s) => iconState(s) === state).length;
-    if (n > 0) parts.push(`${n} ${STATE_LABEL[state]}`);
-  }
-  return parts.join(' · ');
+  const n = (state: State) => sessions.filter((s) => iconState(s) === state).length;
+  return countWords({ needsYou: n('needs_you'), working: n('working'), waiting: n('waiting'), idle: n('idle') });
 }
 
 export const scopeKey = (groupKey: string): string => groupKey;
@@ -428,17 +447,24 @@ export const dispatchedScopeKey = (groupKey: string): string => `${groupKey}\u00
 export function buildBucket(
   sessions: Session[],
   cap: number,
-  opts: { showAll?: boolean; lifted?: boolean; active?: (s: Session) => boolean; now?: number } = {},
+  opts: {
+    showAll?: boolean;
+    lifted?: boolean;
+    active?: (s: Session) => boolean;
+    /** When a row was last active, counting what is folded under it. */
+    at?: (s: Session) => number;
+    now?: number;
+  } = {},
 ): Bucket {
   const live = opts.active ?? isActive;
   const sorted = [...sessions].sort(compareSessions);
   const active = sorted.filter(live);
-  const rest = sorted.filter((s) => !live(s));
-  // Idle rows sort first among the inactive, newest first, so the recent ones are a prefix: the
-  // cap stretches to take them all.
+  const at = opts.at ?? ((s: Session) => s.lastAt);
+  const rest = sorted.filter((s) => !live(s)).sort((a, b) => at(b) - at(a));
+  // Newest first, so the recent ones are a prefix: the cap stretches to take them all.
   const now = opts.now;
-  const recentIdle = now === undefined ? 0 : rest.filter((s) => iconState(s) === 'idle' && now - s.lastAt < RECENT_IDLE_MS).length;
-  const limit = Math.max(0, Math.floor(cap), recentIdle);
+  const recent = now === undefined ? 0 : rest.filter((s) => now - at(s) < RECENT_MS).length;
+  const limit = Math.max(0, Math.floor(cap), recent);
   const uncapped = opts.showAll === true || opts.lifted === true;
   const inactive = uncapped ? rest : rest.slice(0, limit);
   const hidden = rest.length - inactive.length;
@@ -489,9 +515,75 @@ export function nestChildren(visible: Session[], parentOf?: (s: Session) => stri
   return kids;
 }
 
+/** Branches everyone shares: two sessions on one of them have nothing else in common. */
+const SHARED_BRANCH = /^(main|master|trunk|develop|dev|head|next|staging|production|prod|release([/-].*)?)$/i;
+
+/** The job a session works on: its project and branch. Null on a shared branch or none. */
+export function jobKey(s: Pick<Session, 'repo' | 'cwd' | 'branch'>): string | null {
+  const branch = s.branch?.trim().replace(/^refs\/heads\//, '');
+  return branch && !SHARED_BRANCH.test(branch) ? `${projectKey(s)}\u0000${branch}` : null;
+}
+
+/** When a row was last active, with what is folded under it. */
+export function lastActive(s: Session, kids: readonly Session[] = []): number {
+  return kids.reduce((t, k) => Math.max(t, k.lastAt), s.lastAt);
+}
+
+/**
+ * `parentOf`, and for a session nobody started, the one that stands for its branch. A branch is
+ * one piece of work: its build, the reviews, every retry and the landing are one row, the rest
+ * folded under it. The row is the one to look at: active before ended, the work before a review
+ * of it, then the latest started (not the latest heard, which would swap two running rows at every refresh).
+ * Active means by state, so a session that needs you always leads its branch.
+ * A session still open and not started by a launcher (a window at its prompt, any harness's) is
+ * never folded: someone may be about to type in it. A launcher's run is one `isDispatched` marks,
+ * or, only where job names are read (`jobNames`), one titled `<verb>-<topic>`: titles are the
+ * user's, and no convention is assumed by default.
+ */
+export function foldJobs(
+  visible: readonly Session[],
+  parentOf?: (s: Session) => string | null,
+  opts: { jobNames?: boolean; isDispatched?: (s: Session) => boolean } = {},
+): (s: Session) => string | null {
+  const byId = new Map(visible.map((s) => [s.sessionId, s]));
+  const started = (s: Session): string | null => {
+    const id = parentOf?.(s) ?? null;
+    return id !== null && id !== s.sessionId && byId.has(id) ? id : null;
+  };
+  const jobs = new Map<string, Session[]>();
+  for (const s of visible) {
+    const key = started(s) === null ? jobKey(s) : null;
+    if (key === null) continue;
+    const list = jobs.get(key);
+    if (list) list.push(s);
+    else jobs.set(key, [s]);
+  }
+  const head = new Map<string, string>();
+  for (const list of jobs.values()) {
+    if (list.length < 2) continue;
+    const rank = (s: Session): number => (isActive(s) ? STATE_ORDER.indexOf(iconState(s)) : STATE_ORDER.length);
+    const looks = (s: Session): number => Number(opts.jobNames === true && isLooker(s));
+    const [first] = [...list].sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        looks(a) - looks(b) ||
+        (b.startedAt || b.lastAt) - (a.startedAt || a.lastAt) ||
+        a.sessionId.localeCompare(b.sessionId),
+    );
+    for (const s of list) if (s !== first && folds(s)) head.set(s.sessionId, first.sessionId);
+  }
+  return (s) => started(s) ?? head.get(s.sessionId) ?? null;
+
+  /** Whether a session may go under its branch's row: ended, gone silent, or a launcher's run. */
+  function folds(s: Session): boolean {
+    return s.state === 'done' || s.stale || (opts.isDispatched?.(s) ?? false) || (opts.jobNames === true && parseJobName(s.title) !== null);
+  }
+}
+
 export function groupSessions(sessions: Session[], opts: ListOptions): Group[] {
   const visible = visibleSessions(sessions, opts);
-  const kids = nestChildren(visible, opts.parentOf);
+  const kids = nestChildren(visible, opts.groupByBranch ? foldJobs(visible, opts.parentOf, { jobNames: opts.jobNames, isDispatched: opts.isDispatched }) : opts.parentOf);
+  const at = (s: Session): number => lastActive(s, kids.get(s.sessionId));
   const nested = new Set<string>();
   for (const list of kids.values()) for (const k of list) nested.add(k.sessionId);
   // A row that started a session needing you or working counts as active: it must stay in view.
@@ -514,7 +606,7 @@ export function groupSessions(sessions: Session[], opts: ListOptions): Group[] {
     const dispatchedRows = list.filter(isD);
     const interactiveRows = list.filter((s) => !isD(s));
     const dispatched = dispatchedRows.length
-      ? buildBucket(dispatchedRows, cap, { showAll, lifted: opts.expanded?.has(dispatchedScopeKey(key)), active: live, now: opts.now })
+      ? buildBucket(dispatchedRows, cap, { showAll, lifted: opts.expanded?.has(dispatchedScopeKey(key)), active: live, at, now: opts.now })
       : null;
     // Counts and the active sort take the nested rows too: they show inside this group.
     const children = new Map<string, Session[]>();
@@ -530,7 +622,7 @@ export function groupSessions(sessions: Session[], opts: ListOptions): Group[] {
       activeCount: all.filter(isActive).length,
       collapsed: !all.some(isActive),
       description: groupDescription(all),
-      interactive: buildBucket(interactiveRows, cap, { showAll, lifted: opts.expanded?.has(scopeKey(key)), active: live, now: opts.now }),
+      interactive: buildBucket(interactiveRows, cap, { showAll, lifted: opts.expanded?.has(scopeKey(key)), active: live, at, now: opts.now }),
       dispatched,
       dispatchedExpanded: dispatched !== null && dispatched.active.length > 0,
       children,
@@ -591,20 +683,22 @@ export function moreLabel(m: MoreRow): string {
 // ---------------------------------------------------------------------------------------------
 // The view's summary: the activity-bar badge, the line over the list, and nudges on change.
 
-/** Rows needing you, working and waiting, over every group (nested rows included). */
-export function tally(groups: readonly Group[]): { needsYou: number; working: number; waiting: number } {
+/** Rows needing you, working, waiting and idle, over every group (nested rows included). */
+export function tally(groups: readonly Group[]): { needsYou: number; working: number; waiting: number; idle: number } {
   let needsYou = 0;
   let working = 0;
   let waiting = 0;
+  let idle = 0;
   for (const g of groups) {
     for (const s of g.sessions) {
       const st = iconState(s);
       if (st === 'needs_you') needsYou++;
       else if (st === 'working') working++;
       else if (st === 'waiting') waiting++;
+      else if (st === 'idle') idle++;
     }
   }
-  return { needsYou, working, waiting };
+  return { needsYou, working, waiting, idle };
 }
 
 export function plural(n: number, one: string, many: string): string {
@@ -617,15 +711,26 @@ export function badgeTooltip(needsYou: number): string | null {
 }
 
 /**
- * The line over the list when nothing needs you (the badge covers the other case): what is
- * still working, or that all is quiet. Null when something needs you or there is no list.
+ * Counts in the view's short words, one form for the line over the list and every project row
+ * (the owner, 2026-12-13: "0 wait, X work, Y idle", then "keep the dots as spacers" and "don't
+ * render 0 counts"): `1 wait · 12 work · 30 idle`, a zero left out, empty when all are. A session
+ * waiting on its own work counts as work: it needs nothing from you. Ended ones are not counted.
  */
-export function quietLine(groups: readonly Group[]): string | null {
-  if (groups.length === 0) return null;
-  const { needsYou, working, waiting } = tally(groups);
-  if (needsYou > 0) return null;
-  const busy = [working > 0 ? `${working} working` : null, waiting > 0 ? `${waiting} waiting` : null].filter(Boolean);
-  return busy.length ? `Nothing needs you · ${busy.join(' · ')}` : 'All quiet in the fold: nothing needs you.';
+export function countWords(t: { needsYou: number; working: number; waiting: number; idle: number }): string {
+  const parts: [number, string][] = [
+    [t.needsYou, 'wait'],
+    [t.working + t.waiting, 'work'],
+    [t.idle, 'idle'],
+  ];
+  return parts
+    .filter(([n]) => n > 0)
+    .map(([n, word]) => `${n} ${word}`)
+    .join(' · ');
+}
+
+/** The line over the list: `countWords` over every row, nested ones included; null when it says nothing. */
+export function countLine(groups: readonly Group[]): string | null {
+  return countWords(tally(groups)) || null;
 }
 
 export type NudgeKind = 'needsYou' | 'finished';
@@ -743,11 +848,8 @@ export function oneLine(text: string, max = 60): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-/** What an agent injects as its first message: Codex's opens with the project's AGENTS.md, not the ask. */
-const INJECTED_ASK = /^#\s*AGENTS\.md instructions/i;
-
 /** `<root>/.claude/worktrees/<name>[/...]` → `<name>`, else null. */
-function worktreeName(cwd: string | null): string | null {
+export function worktreeName(cwd: string | null): string | null {
   return cwd ? (/[\\/]\.claude[\\/]worktrees[\\/]([^\\/]+)/.exec(cwd)?.[1] ?? null) : null;
 }
 
@@ -972,13 +1074,14 @@ const OUTCOME_WORDS: Record<Outcome, string> = {
 };
 
 /** The hover's state: what the row's mark means, in words. */
-export function stateWords(s: Pick<Session, 'state' | 'stale' | 'background' | 'outcome'>): string {
+export function stateWords(s: Pick<Session, 'state' | 'stale' | 'quiet' | 'background' | 'outcome'>): string {
   // The state's own word first, so a search for it finds every row in it.
   if (s.outcome) return `${STATE_LABEL[s.state]} · ${OUTCOME_WORDS[s.outcome]}`;
   if (s.state === 'waiting' && !s.stale) {
     const n = s.background ?? 0;
     return `waiting on ${n === 1 ? '1 background task' : `${n} background tasks`}`;
   }
+  if (s.quiet) return `${STATE_LABEL[s.state]}, nothing heard for a while (a long command, or it died)`;
   return s.stale ? `${STATE_LABEL[s.state]} (stale)` : STATE_LABEL[s.state];
 }
 
@@ -1046,9 +1149,11 @@ export function sessionDescription(
   host?: string | null,
   style: ModelStyle | boolean = 'none',
   label: MachineLabel = (m) => m,
+  at: number = s.lastAt,
 ): string {
-  // How it ended leads the time, one quiet character; the hover says it in words.
-  const t = s.outcome ? `${OUTCOME_GLYPH[s.outcome]} ${relativeTime(s.lastAt, now)}` : relativeTime(s.lastAt, now);
+  // How it ended leads the time, one quiet character; the hover says it in words. Only beside its
+  // own time: a folded session's later time is not when this one ended.
+  const t = s.outcome && at === s.lastAt ? `${OUTCOME_GLYPH[s.outcome]} ${relativeTime(at, now)}` : relativeTime(at, now);
   const hint = c ? openHint(c, s, label) : !local && s.machine ? `⇄ ${label(s.machine)}` : '';
   // In glyph style the row draws the glyph itself (`ViewNode.glyph`): no name, the hover gives it.
   const lead = style === true || style === 'name' ? modelName(s.model) : null;

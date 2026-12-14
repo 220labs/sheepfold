@@ -188,20 +188,24 @@ test('a gait is fixed by the id, and sessions do not march together', () => {
   assert.ok(new Set(gaits.map((g) => g.periodMs)).size >= 12, 'periods spread, so marks drift apart');
 });
 
-test('the status row is always there and its words share one slot, so no state moves the view', () => {
+test('the status row is always there and the indicator keeps its slot, so no state moves the view', () => {
   assert.doesNotMatch(css, /\.line:empty|\.status:empty/);
-  assert.match(css, /\.word \{[^}]*grid-area: 1 \/ 1;/);
-  assert.match(css, /\.word \{[^}]*visibility: hidden;/);
+  assert.match(css, /\.link\.unknown \{ visibility: hidden; \}/);
   assert.doesNotMatch(css, /\.link\.[a-z]+[^{]*\{[^}]*display: none/);
 });
 
-test('the status borrows nothing from the rows: no dot, no colour', () => {
+test('the indicator is bars coloured by state, from the theme, and offline is also cut', () => {
   const rules = [...css.matchAll(/^\.(link|bars)[^{]*\{[^}]*\}/gm)].map((m) => m[0]).join('\n');
-  assert.ok(rules.length > 0);
-  assert.doesNotMatch(rules, /border-radius: 50%|#[0-9a-f]{3,8}\b|testing-iconPassed|editorWarning|errorForeground/i);
+  assert.doesNotMatch(rules, /border-radius: 50%/, 'bars, never a dot: a dot reads as a row mark');
+  const colours = ['online', 'reconnecting', 'checking', 'offline'].map(
+    (state) => new RegExp(`\\.link\\.${state} \\{ color: var\\((--vscode-charts-[a-z]+)`).exec(css)?.[1],
+  );
+  assert.ok(colours.every(Boolean), String(colours));
+  assert.equal(new Set(colours).size, 4, 'four states, four colours');
+  assert.match(css, /\.link\.offline \.bars \.cut \{ visibility: visible; \}/, 'not by colour alone');
 });
 
-test('one green on the page: the effort glyph wears the mark of GPT', () => {
+test('one green among the rows\' marks: the effort glyph wears the mark of GPT', () => {
   const green = /const GPT_GREEN = '(#[0-9A-Fa-f]{6})'/.exec(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'marks.ts'), 'utf8'))?.[1];
   assert.ok(green);
   assert.ok(css.includes(`.tier.medium { --effort: ${green}; }`));
