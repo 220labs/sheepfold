@@ -8,6 +8,7 @@
 
 import { REGATTA_LISTED } from './regattaLink';
 import type { Failure } from './connection';
+import { parseJobName, type Verb } from './jobs';
 import type { Gait, Glyph } from './marks';
 import { childLayout, dispatchedLayout, Group, groupLayout, isActive, LayoutItem, moreLabel, Session } from './model';
 
@@ -29,6 +30,8 @@ export interface ViewNode {
   id: string;
   kind: 'group' | 'session' | 'dispatched' | 'more';
   label: string;
+  /** What the session is for, as one emoji before the label (src/jobs.ts); `words` is its accessible name and the hover's Kind. */
+  verb?: Verb;
   description: string;
   /** Drawn before the description: the model's tier and the session's effort. */
   glyph?: Glyph;
@@ -52,10 +55,10 @@ export interface ViewNode {
 }
 
 /** What the extension knows about one session row. */
-export type RowParts = Pick<ViewNode, 'label' | 'description' | 'glyph' | 'rest' | 'icon' | 'gait' | 'hover' | 'context'>;
+export type RowParts = Pick<ViewNode, 'label' | 'verb' | 'description' | 'glyph' | 'rest' | 'icon' | 'gait' | 'hover' | 'context'>;
 
 export interface BuildOptions {
-  row: (s: Session, g: Group, children: number) => RowParts;
+  row: (s: Session, g: Group, children: readonly Session[]) => RowParts;
   /** While searching: session id → the field that matched. Everything found is shown open. */
   matched?: ReadonlyMap<string, string>;
 }
@@ -67,9 +70,14 @@ export function buildNodes(groups: readonly Group[], o: BuildOptions): ViewNode[
     const kids = (childLayout(g, s.sessionId) as Array<LayoutItem & { kind: 'session' }>).map((k) => session(k.session, g));
     const open = searching || (g.children.get(s.sessionId) ?? []).some(isActive);
     const field = o.matched?.get(s.sessionId);
-    const parts = o.row(s, g, kids.length);
-    // A title the row replaced (boilerplate, shown as its worktree's name) is a field it does not show.
-    const titleShown = !s.title || parts.label.includes(s.title.trim());
+    const parts = o.row(s, g, g.children.get(s.sessionId) ?? []);
+    // A title the row replaced (boilerplate, shown as its worktree's name) is a field it does not show;
+    // a job name drawn as its emoji and topic is shown.
+    // Its project's prefix is dropped as rowName drops it: `app: jobs view` under app reads `jobs view`.
+    const t = s.title?.trim() ?? '';
+    const lead = `${g.key}:`.toLowerCase();
+    const bare = t.toLowerCase().startsWith(lead) ? t.slice(lead.length).trim() : t;
+    const titleShown = !t || parts.label.includes(bare) || (parts.verb !== undefined && parseJobName(t) !== null);
     return {
       ...parts,
       id: kids.length ? `session:${s.sessionId}:${open ? 'open' : 'shut'}` : `session:${s.sessionId}`,

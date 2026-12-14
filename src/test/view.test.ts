@@ -65,6 +65,14 @@ test('while searching everything found is open, and a row says which field found
     matched: new Map([['e', 'Title']]),
   });
   assert.equal(renamed[0].children[0].matched, 'Title', 'a title the row replaced is a field it does not show');
+  const kinded = (title: string, label: string) =>
+    buildNodes(groupSessions([mk('k', { title })], opts), {
+      row: (s) => ({ ...row(s), label, verb: { icon: '🤖', words: 'agent run' } }),
+      matched: new Map([['k', 'Title']]),
+    })[0].children[0].matched;
+  assert.equal(kinded('# AGENTS.md instructions', 'retry review'), 'Title', 'an emoji does not show a title it replaced');
+  assert.equal(kinded('build-retry-review', 'retry review'), undefined, 'a job name is shown as its emoji and topic');
+  assert.equal(kinded('app: retry review', 'retry review'), undefined, 'a title shown without its project prefix is shown');
   assert.equal(parent.open, true);
   assert.equal(parent.matched, 'Branch');
   assert.deepEqual(flat(nodes).filter((id) => id.startsWith('session')), ['session:c', 'session:a:open', 'session:b']);

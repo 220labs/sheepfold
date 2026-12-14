@@ -81,6 +81,12 @@
     if (n.icon) row.append(img(n.icon.light, 'light', n.gait), img(n.icon.dark, 'dark', n.gait));
     else if (n.kind === 'dispatched') row.append(span('glyph', '⇉'));
     else if (n.kind === 'more') row.append(span('glyph', '…'));
+    if (n.verb) {
+      const verb = span('verb', n.verb.icon);
+      verb.setAttribute('role', 'img');
+      verb.ariaLabel = n.verb.words;
+      row.append(verb);
+    }
     row.append(span('label', n.label));
     if (n.rest) row.style.setProperty('--rest', n.rest);
     if (n.glyph) row.append(span(`tier ${n.glyph.shape} ${n.glyph.level}`, ''));

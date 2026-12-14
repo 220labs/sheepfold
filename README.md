@@ -33,11 +33,28 @@ the CLI was not found, set `sheepfold.cli` to its full path.
 
 Open the Sheepfold icon in the activity bar; its sessions list is the **spacesheep** view. Sessions that need you, are working or are waiting always show:
 projects with any of them come first, then the rest by newest session. Inside a project the
-active sessions lead; idle and finished ones follow, idle first, up to three (or every idle one
-from the last hour, if there are more), then a "N more…" row that shows the rest (click it again
+active sessions lead; idle and finished ones follow by when they were last active, up to three (or
+every one from the last hour, if there are more), then a "N more…" row that shows the rest (click it again
 for "show fewer"). The eye button in the view title shows every
 idle and finished session at once, or caps them again. Projects with nothing active start
 collapsed. Finished sessions older than a day are hidden.
+
+The row under the search counts sessions, `1 wait · 12 work · 30 idle` (wait means it needs you,
+work includes one waiting on its own background job, a zero is left out), and each project row
+counts its own in the same words. The signal bars before it show the link to spacesheep: green
+online, amber reconnecting, blue refreshing, red and struck through offline; click them to retry.
+
+**One branch, one row.** The sessions of one branch (a build, its reviews, its retries, the
+landing) are one piece of work, so they show as one row with `+N`, the others folded under it. The
+row is the session to look at: one that needs you, then a running one, then an ended one; with job
+names read, the work before a review of it; then the latest started. A window still open at its prompt, in any agent, is
+never folded, unless it is a launcher's run: one Sheepfold sees was started by a tool, or, with job
+names read (below), one named like `build-login`. `main`, `master`, `staging`, `release/…` and other
+shared branches are not grouped; `sheepfold.groupByBranch` turns it off.
+
+A **working** session that has said nothing for some twenty minutes, most often because it is
+inside one long command, stays active with its mark held still. After three hours without a word
+it reads idle.
 
 A session is **waiting** when its turn is over but background tasks it started still run (a CI
 check, a build it watches): it will come back on its own. Six hours without a word from it and
@@ -88,6 +105,25 @@ no glyph; the hover gives the model and the effort. `sheepfold.modelStyle` choos
 default), `name` (`Opus 5.5 · 3m`) or `none`. The Claude and Gemini marks are Simple Icons' (CC0
 data), the OpenAI one lobehub's (MIT); all remain their owners' trademarks and only name the model.
 
+### Names
+
+With the [Regatta](#regatta) extension installed (or `sheepfold.jobNames` set to `on`), a name like
+`build-login` is read as a kind and a topic: the kind is one emoji, the topic plain words, and the
+project's own name is dropped from a title under that project. `build-login`, `app: login` and a
+nameless agent run in the worktree `login` all read "login".
+
+| | Kind | | Kind |
+| --- | --- | --- | --- |
+| 🔧 | `build` | 🔀 | `merge` |
+| 🐛 | `fix` | 🧭 | `steer`, a skipper |
+| 📐 | `design` | 📋 | `work`, a task |
+| 👀 | `see`, a review or check | 🧪 | `probe` |
+| 🔍 | `sound`, a sounding | 🌱 | `evolve` |
+| 🏁 | `finish`, a landing | 💬 | a conversation |
+| | | 🤖 | another agent's run that never said what it is for |
+
+The hover names the kind in words and keeps the full title, and search finds the title.
+
 ### Search
 
 The bar on top filters the list as you type. Words match in any order and any case, each in any
@@ -98,8 +134,8 @@ only flag letters (`/src/vim`) reads as a pattern too: type it without the leadi
 session fetched, the capped, old and empty ones too, and a row found by a field it does not show
 names that field at its right. Enter opens the first row found, Escape clears the bar, the down
 arrow walks the rows, and ⌘F (Ctrl+F) or **Sheepfold: Search Sessions** comes back to the bar. The
-search covers the newest 100 sessions, plus the newest 20 of Codex and of Antigravity, so a busy
-Claude Code day never pushes them out, and says so when more exist.
+search covers the newest 100 sessions, plus the newest 20 of Codex and of Antigravity and the newest
+50 working and needing you, so a busy day never pushes them out, and says so when more exist.
 
 Rest the pointer anywhere on a row for everything known about the session, after VS Code's own
 hover delay (`workbench.hover.delay`). The card goes when the pointer leaves the row, and rows
@@ -326,6 +362,8 @@ Local rows say `no transcript`, since no transcript exists for them.
 | `sheepfold.linkPort` | `4281` | Port of the session-link server on `127.0.0.1` (see Session links). `0` turns it off. |
 | `sheepfold.remoteOpenIn` | `simpleBrowser` | Deprecated: use `sheepfold.openIn`. `external` still means the browser while `openIn` is unset. |
 | `sheepfold.inactivePerGroup` | `3` | Idle and finished sessions shown per project (and per dispatched node). Active ones always show. `0` shows none until expanded. |
+| `sheepfold.groupByBranch` | `true` | One row per branch, its other sessions folded under it. |
+| `sheepfold.jobNames` | `auto` | Read names like `build-login` as an emoji and a topic: `auto` (with the Regatta extension), `on` or `off`. |
 | `sheepfold.dispatchedTitlePattern` | empty | Regex for titles of dispatched sessions. Empty: the title is not tested. |
 | `sheepfold.showEmpty` | `false` | Show sessions that never got a prompt. |
 | `sheepfold.claudeConfigDir` | empty | Claude Code's config directory (where transcripts live). Empty: the `CLAUDE_CONFIG_DIR` entry of the Claude Code setting `claudeCode.environmentVariables`, else the environment variable, else `~/.claude`. |
@@ -348,7 +386,7 @@ code --install-extension sheepfold-*.vsix
 
 ## Not in this version
 
-Paging past the newest 100 sessions (and 20 each of Codex and Antigravity), in the list or in a search.
+Paging past the newest 100 sessions (and the extra pages section "Search" names), in the list or in a search.
 
 ## License
 

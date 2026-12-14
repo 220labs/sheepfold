@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 - Marketplace releases can use Trusted Publishing from the public repository's `main`, with a
   separate publishing job and no stored token. Both jobs use Node 22 for the pinned `vsce`.
@@ -8,6 +8,21 @@
   leaves those policies for review and stops on failed API reads or writes.
 - Marketplace setup explicitly targets `github.com` for every API read and write, even when
   `GH_HOST` selects an enterprise host.
+- **Running sessions no longer hide as idle.** spacesheep calls a session stale after some twenty
+  minutes without an event, and one long command passes that: a working one now stays active, its
+  mark still, for three hours. The working and needs-you sessions are also read on their own, so one
+  silent for longer than the newest hundred reach back still shows.
+- **One branch, one row.** A build, its reviews, its retries and its landing fold under the session
+  that matters now, with `+N`. `sheepfold.groupByBranch` turns it off.
+- **Sorted by last active.** Below the active rows, idle and finished sessions mix by when they
+  were last active, and everything from the last hour shows. Idle used to sit above finished.
+- **Names in one form.** With the Regatta extension, `build-login` reads 🔧 login, `finish-login` 🏁
+  login, and a title drops the project it is already under. `sheepfold.jobNames` is `auto`, `on`
+  or `off`.
+- **A shorter status row.** The connection's signal bars lead it, with no word: green online, amber
+  reconnecting, blue refreshing, red and cut offline; the tooltip says the rest. The line beside
+  them counts sessions as `1 wait · 12 work · 30 idle`, showing it even when something needs you,
+  and each project row counts in the same words. A zero is left out.
 
 ## 0.12.1
 

@@ -32,58 +32,56 @@ body {
 .search.bad { border-color: var(--vscode-inputValidation-errorBorder); }
 
 /*
- * The row under the search: the line on the left, the link's status on the right. It is always
- * there, and the status keeps one width: all three words sit in one grid cell with only the
- * current one visible, so the widest sets the slot. Nothing here moves when the state changes; a
- * row that came and went pushed the whole list down.
+ * The row under the search: the link's indicator first, then the line. Both are always there, the
+ * indicator one fixed size, so nothing moves when the state changes; a row that came and went
+ * pushed the whole list down.
  */
 .status {
   flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   height: 18px;
-  padding: 0 12px 4px 20px;
+  padding: 0 12px 4px 18px;
   color: var(--vscode-descriptionForeground);
   line-height: 18px;
 }
 .line { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /*
- * Signal bars in the text's own grey, no colour at all. The rows own the dots, rings, squares and
- * diamonds, and every colour there means something: a status that borrowed one read as a small
- * Opus at medium effort. It keeps a shape nothing else on the page has, and the word says the rest.
+ * Signal bars, no word: the colour says the state, the tooltip the rest (the owner, 2026-12-13,
+ * replacing grey bars beside a word). Green online, amber reconnecting, blue refreshing (a run
+ * someone asked for), red offline. The colours are the theme's chart colours, so every look keeps
+ * them distinct; the bars' shape is still one nothing else on the page has, so they do not read as
+ * a row's mark. Offline also cuts the bars, for anyone who cannot tell red from green.
  */
 .link {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   padding: 0 2px;
   border: 0;
   border-radius: 3px;
   color: inherit;
   background: none;
   font: inherit;
-  font-size: .9em;
   cursor: pointer;
 }
 .link:hover { background: var(--vscode-toolbar-hoverBackground); }
 .link:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
 .link.unknown { visibility: hidden; }
-.link.offline { color: var(--vscode-foreground); }
+.link.online { color: var(--vscode-charts-green, #388a34); }
+.link.reconnecting { color: var(--vscode-charts-yellow, #bf8803); }
+.link.checking { color: var(--vscode-charts-blue, #1a85ff); }
+.link.offline { color: var(--vscode-charts-red, #e51400); }
 .bars { flex: none; fill: currentColor; }
 .bars .cut { visibility: hidden; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
-.link.offline .bars rect { opacity: .3; }
+.link.offline .bars rect { opacity: .35; }
 .link.offline .bars .cut { visibility: visible; }
 .link.reconnecting .bars rect, .link.checking .bars rect { animation: bars-climb 1.2s ease-in-out infinite; }
 .link.reconnecting .bars rect:nth-child(2), .link.checking .bars rect:nth-child(2) { animation-delay: .2s; }
 .link.reconnecting .bars rect:nth-child(3), .link.checking .bars rect:nth-child(3) { animation-delay: .4s; }
 @keyframes bars-climb { 0%, 100% { opacity: .25; } 40% { opacity: 1; } }
-.words { display: inline-grid; }
-.word { grid-area: 1 / 1; text-align: left; visibility: hidden; }
-.link.online .online, .link.reconnecting .reconnecting, .link.offline .offline, .link.checking .checking { visibility: visible; }
 
 .listbox { flex: 1; min-height: 0; position: relative; }
 .list { height: 100%; overflow-y: auto; outline: none; transition: opacity .4s; }
@@ -176,6 +174,9 @@ body.vscode-reduce-motion .mark.moving, body.vscode-reduce-motion .link.reconnec
 body.vscode-light .mark.dark, body.vscode-high-contrast-light .mark.dark,
 body.vscode-dark .mark.light, body.vscode-high-contrast:not(.vscode-high-contrast-light) .mark.light { display: none; }
 
+/* What the session is for: one emoji, one width, so the topics line up. */
+.verb { flex: none; width: 18px; margin-right: 4px; text-align: center; font-size: .95em; opacity: var(--rest, 1); }
+
 .label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .desc {
   flex: 0 10000 auto;
@@ -203,7 +204,7 @@ body.vscode-dark .mark.light, body.vscode-high-contrast:not(.vscode-high-contras
 .tier.square { border-radius: 2px; }
 .tier.diamond { width: 9px; height: 9px; margin-left: calc(.5em + 1px); margin-right: 1px; border-radius: 1px; transform: rotate(45deg); }
 .tier.low { --effort: #3b82f6; }
-/* The same green as GPT's mark (GPT_GREEN in src/marks.ts): one green on the page. A test holds it. */
+/* The same green as GPT's mark (GPT_GREEN in src/marks.ts): one green among the rows' marks. A test holds it. */
 .tier.medium { --effort: #10A37F; }
 .tier.high { --effort: #eab308; }
 .tier.xhigh { --effort: #f97316; }

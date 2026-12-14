@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { parseSessions } from '../model';
-import { EXTRA_SOURCES, KEPT_MS, KeptPage, PAGE_LIMIT, SOURCE_LIMIT, SOURCE_TIMEOUT_MS, NO_DOORS_FILE, cliEnv, mergePages, plainArgs, readPages, sourceArgs } from '../pages';
+import { QUIET_MAX_MS, parseSessions } from '../model';
+import { EXTRA_SOURCES, EXTRA_STATES, KEPT_MS, NEEDS_MAX_MS, STATE_LIMIT, stateArgs, KeptPage, PAGE_LIMIT, SOURCE_LIMIT, SOURCE_TIMEOUT_MS, NO_DOORS_FILE, cliEnv, mergePages, plainArgs, readPages, sourceArgs } from '../pages';
 import * as fs from 'node:fs';
 
 const NOW = 1_700_000_000_000;
@@ -26,7 +26,7 @@ function stubCli(answers: Record<string, string | Error>) {
     calls.push(args);
     timeouts.push(timeoutMs);
     assert.deepEqual(args.slice(0, 2), ['sessions', 'list']);
-    const i = args.indexOf('--source');
+    const i = Math.max(args.indexOf('--source'), args.indexOf('--state'));
     const answer = answers[i < 0 ? 'plain' : args[i + 1]] ?? page([]);
     if (answer instanceof Error) throw answer;
     return answer;
@@ -45,7 +45,7 @@ test('the plain page asks for the CLI cap, each extra source for a short page of
 test('an extra source gives up sooner than the plain page, so it cannot hold the rows back long', async () => {
   const cli = stubCli({ plain: page([]) });
   await readPages(cli.run);
-  assert.deepEqual(cli.timeouts, [undefined, ...EXTRA_SOURCES.map(() => SOURCE_TIMEOUT_MS)]);
+  assert.deepEqual(cli.timeouts, [undefined, ...[...EXTRA_SOURCES, ...EXTRA_STATES].map(() => SOURCE_TIMEOUT_MS)]);
   assert.ok(SOURCE_TIMEOUT_MS < 20_000);
 });
 
@@ -57,7 +57,7 @@ test('a vendor row older than the plain page’s hundredth row appears, newest f
   });
   const { text, failures } = await readPages(cli.run);
   assert.deepEqual(failures, []);
-  assert.equal(cli.calls.length, 1 + EXTRA_SOURCES.length, 'one call per page, on the one refresh');
+  assert.equal(cli.calls.length, 1 + EXTRA_SOURCES.length + EXTRA_STATES.length, 'one call per page, on the one refresh');
   const parsed = parseSessions(text);
   const ids = parsed.sessions.map((s) => s.sessionId);
   assert.equal(ids.length, PAGE_LIMIT + 3);
@@ -65,6 +65,25 @@ test('a vendor row older than the plain page’s hundredth row appears, newest f
   assert.ok(parsed.sessions.every((s, i, all) => i === 0 || all[i - 1].lastAt >= s.lastAt), 'newest first');
   assert.equal(parsed.now, NOW, 'the plain page’s clock stands');
   assert.equal(parsed.more, true, 'the plain page’s next_offset stands: the search still says more exist');
+});
+
+test('a running session off the plain page is read by its state; one that only claims the state is not', async () => {
+  assert.deepEqual(stateArgs('working'), ['sessions', 'list', '--state', 'working', '--limit', String(STATE_LIMIT)]);
+  const HOURS = 60;
+  const cli = stubCli({
+    plain: page(claudeDay, { next_offset: 100 }),
+    working: page([
+      row('running', 'claude-code', 20 * HOURS, { state: 'working' }),
+      row('long-command', 'claude-code', 150, { state: 'working', stale: true }),
+      row('never-ended', 'claude-code', QUIET_MAX_MS / MIN, { state: 'working', stale: true }),
+    ]),
+    needs_you: page([
+      row('asking', 'claude-code', 30 * HOURS, { state: 'needs_you' }),
+      row('left-behind', 'claude-code', NEEDS_MAX_MS / MIN, { state: 'needs_you' }),
+    ]),
+  });
+  const ids = parseSessions((await readPages(cli.run)).text).sessions.slice(PAGE_LIMIT).map((s) => s.sessionId);
+  assert.deepEqual(ids, ['long-command', 'running', 'asking']);
 });
 
 test('a session on two pages appears once, as last heard', async () => {

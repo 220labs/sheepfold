@@ -8,6 +8,7 @@
 // the same timer, and the pages are merged by session id.
 
 import * as path from 'node:path';
+import { QUIET_MAX_MS } from './model';
 
 /**
  * An empty doors table, handed to every CLI call as `SPACESHEEP_DOORS_FILE` (a variable the CLI
@@ -40,8 +41,19 @@ export const SOURCE_LIMIT = 20;
 export const EXTRA_SOURCES: readonly string[] = ['codex', 'antigravity'];
 
 /**
- * An extra source's call gives up sooner than the plain page's 20 s: all three run at once and the
- * refresh waits for the slowest, so a slow optional page should not hold back the rows.
+ * The states read on their own too, as rows needed wherever they fall. The plain page is the newest
+ * hundred by last event, so a session silent longer than it reaches back (one long command on a busy
+ * day) drops off it, and so does every session still waiting at a question from before. Named as a
+ * source is (no harness has these names), so failures and kept pages are handled as a source's.
+ */
+export const EXTRA_STATES: readonly string[] = ['working', 'needs_you'];
+
+/** Rows read per state. The newest only: a session that never said it ended stays `working` for ever. */
+export const STATE_LIMIT = 50;
+
+/**
+ * An extra source's call gives up sooner than the plain page's 20 s: every page (the plain one, each
+ * source's and each state's) runs at once and the refresh waits for the slowest, so a slow optional page should not hold back the rows.
  */
 export const SOURCE_TIMEOUT_MS = 8_000;
 
@@ -63,6 +75,26 @@ export function plainArgs(): string[] {
 
 export function sourceArgs(source: string): string[] {
   return ['sessions', 'list', '--source', source, '--limit', String(SOURCE_LIMIT)];
+}
+
+export function stateArgs(state: string): string[] {
+  return ['sessions', 'list', '--state', state, '--limit', String(STATE_LIMIT)];
+}
+
+/** A session that has needed someone for longer than this was left behind, not missed. */
+export const NEEDS_MAX_MS = 7 * 24 * 60 * 60_000;
+
+/**
+ * A state's page without the rows that only claim the state: ones gone silent past `QUIET_MAX_MS`
+ * would come in as old idle rows, and one left at a question three weeks ago would lead the list
+ * (seen 2026-12-12). A page that is not a list is left as it is.
+ */
+function liveRows(text: string): string {
+  const root = listOf(text);
+  if (!root) return text;
+  const now = typeof root.now === 'number' ? root.now : Date.now();
+  const live = (r: unknown) => now - lastAt(r) < ((r as { stale?: unknown } | null)?.stale === true ? QUIET_MAX_MS : NEEDS_MAX_MS);
+  return JSON.stringify({ ...root, sessions: root.sessions.filter(live) });
 }
 
 export interface SourceFailure {
@@ -87,10 +119,11 @@ export async function readPages(
   kept: Map<string, KeptPage> = new Map(),
   opts: { now?: number; sources?: readonly string[] } = {},
 ): Promise<{ text: string; failures: SourceFailure[] }> {
-  const sources = opts.sources ?? EXTRA_SOURCES;
+  const sources = opts.sources ?? [...EXTRA_SOURCES, ...EXTRA_STATES];
+  const isState = (s: string) => EXTRA_STATES.includes(s);
   const [plain, ...extras] = await Promise.allSettled([
     run(plainArgs()),
-    ...sources.map((s) => run(sourceArgs(s), SOURCE_TIMEOUT_MS)),
+    ...sources.map((s) => run(isState(s) ? stateArgs(s) : sourceArgs(s), SOURCE_TIMEOUT_MS)),
   ]);
   if (plain.status === 'rejected') throw plain.reason;
   const now = opts.now ?? Date.now();
@@ -99,7 +132,7 @@ export async function readPages(
   extras.forEach((r, i) => {
     const source = sources[i];
     const ok = r.status === 'fulfilled' && listOf(r.value) !== null;
-    if (ok) kept.set(source, { text: r.value, at: now });
+    if (ok) kept.set(source, { text: isState(source) ? liveRows(r.value) : r.value, at: now });
     const page = kept.get(source);
     if (page && now - page.at > KEPT_MS) kept.delete(source);
     else if (page) pages.push(page.text);
